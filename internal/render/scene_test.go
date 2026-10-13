@@ -224,8 +224,8 @@ func TestScene_ZeroFadeRemovedAfterEnd(t *testing.T) {
 // replaces the fixed tail (spec §4).
 func TestScene_VideoEnd(t *testing.T) {
 	cs := []render.Circle{
-		{At: 0, End: time.Second, Fade: 500 * time.Millisecond},  // gone 1.5s
-		{At: 0, End: 2 * time.Second, Fade: time.Second},         // gone 3.0s
+		{At: 0, End: time.Second, Fade: 500 * time.Millisecond},                   // gone 1.5s
+		{At: 0, End: 2 * time.Second, Fade: time.Second},                          // gone 3.0s
 		{At: 3 * time.Second, End: 4 * time.Second, Fade: 250 * time.Millisecond}, // gone 4.25s
 	}
 	if got := render.NewScene(cs, black, nil).VideoEnd(); got != 4250*time.Millisecond {

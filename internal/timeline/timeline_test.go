@@ -29,8 +29,8 @@ func TestRead_CollectsNotes(t *testing.T) {
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(240, miditest.NoteOn(64, 90)),
-		miditest.E(240, miditest.NoteOff(60)),   // note 60: ticks 0→480
-		miditest.E(0, miditest.NoteOn(64, 0)),    // velocity 0 = NoteOff: note 64 ends at 480
+		miditest.E(240, miditest.NoteOff(60)),     // note 60: ticks 0→480
+		miditest.E(0, miditest.NoteOn(64, 0)),     // velocity 0 = NoteOff: note 64 ends at 480
 		miditest.E(480, miditest.NoteOn(67, 127)), // hanging at end-of-track (960): clamped to half a beat
 		miditest.E(0, miditest.EOT),
 	))
