@@ -23,10 +23,18 @@ const (
 	FPS    = 60
 )
 
-// FrameCount is the frame-quantized length of a video: frame N shows time
-// t = N/60 s (spec §4).
+// FrameCount is the frame-quantized length of a video: the video covers its
+// full duration, so a fractional frame count rounds up — the video ends when
+// the last circle has fully faded, not up to half a frame before it
+// (spec §4). Frame N shows time t = N/60 s.
 func FrameCount(d time.Duration) int {
-	return int(math.Round(d.Seconds() * FPS))
+	return int(math.Ceil(d.Seconds() * FPS))
+}
+
+// frameAt is the frame showing time t: note events snap to the nearest frame
+// (max visual timing error ±8.3 ms, spec §4).
+func frameAt(t time.Duration) int {
+	return int(math.Round(t.Seconds() * FPS))
 }
 
 // Circle is one circle in the scene with its full lifecycle (spec §5): born
@@ -76,7 +84,7 @@ func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float
 	}
 	s.birth = make([]int, len(cs))
 	for i, c := range cs {
-		s.birth[i] = FrameCount(c.At)
+		s.birth[i] = frameAt(c.At)
 	}
 	return s
 }
