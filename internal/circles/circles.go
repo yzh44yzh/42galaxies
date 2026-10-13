@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math"
 	"math/rand"
-	"sort"
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/render"
@@ -29,27 +28,23 @@ func PitchClassColor(pc uint8) color.RGBA {
 	return color.RGBA{r, g, b, 0xFF}
 }
 
-// Place births one circle per note: birth at the note's start time shifted by
-// the lead-in, NoteOff and fade carried over on the video timeline, color from
-// pitch class, target radius from velocity, and a uniform-random position with
-// margin ≥ target radius (fully in-frame at birth) drawn from a seeded RNG
-// (spec §5-6). Circles are returned sorted by birth time for painter's-order
-// compositing (spec §7); the RNG draws in that same order, so a given seed
-// always yields the same layout.
+// Place births one circle per note: the note's lifecycle shifted onto the
+// video timeline by the lead-in, color from pitch class, target radius from
+// velocity, and a uniform-random position with margin ≥ target radius
+// (fully in-frame at birth) drawn from a seeded RNG (spec §5-6). Place does
+// NOT sort: render.NewScene owns the birth-order sort for painter's-order
+// compositing (spec §7). The RNG draws positions in the input order, so
+// pass notes in a deterministic order (timeline.Read returns them sorted by
+// start time) and a given seed always yields the same layout.
 func Place(notes []timeline.Note, seed int64, leadIn time.Duration) []render.Circle {
 	cs := make([]render.Circle, len(notes))
 	for i, n := range notes {
 		cs[i] = render.Circle{
-			At:        leadIn + n.Start,
-			End:       leadIn + n.End,
-			Fade:      n.Fade,
-			StartBeat: n.StartBeat,
-			EndBeat:   n.EndBeat,
+			Lifecycle: n.Lifecycle.Shifted(leadIn),
 			R:         TargetRadius(n.Vel, render.Height),
 			C:         PitchClassColor(n.Key % 12),
 		}
 	}
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].At < cs[j].At })
 	rng := rand.New(rand.NewSource(seed))
 	for i := range cs {
 		r := cs[i].R

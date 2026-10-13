@@ -64,27 +64,28 @@ func TestPitchClassColor_AllDistinct(t *testing.T) {
 	}
 }
 
-// Place births one circle per note: birth time = note start + lead-in,
-// color from pitch class (octaves share), radius from velocity, circles
-// sorted by birth time for painter's-order compositing (spec §6–7).
+// Place births one circle per note, preserving the input order (sorting by
+// birth time for painter's-order compositing is render.NewScene's job,
+// spec §7): birth time = note start + lead-in, color from pitch class
+// (octaves share), radius from velocity (spec §6).
 func TestPlace(t *testing.T) {
 	notes := []timeline.Note{
-		{Start: 1500 * time.Millisecond, Key: 72, Vel: 127}, // C6: same color as C5
-		{Start: 0, Key: 60, Vel: 64},                        // C5
-		{Start: 500 * time.Millisecond, Key: 67, Vel: 1},    // G5
+		{Lifecycle: timeline.Lifecycle{Start: 1500 * time.Millisecond}, Key: 72, Vel: 127}, // C6: same color as C5
+		{Lifecycle: timeline.Lifecycle{Start: 0}, Key: 60, Vel: 64},                        // C5
+		{Lifecycle: timeline.Lifecycle{Start: 500 * time.Millisecond}, Key: 67, Vel: 1},    // G5
 	}
 	got := circles.Place(notes, 1, 500*time.Millisecond)
 	want := []render.Circle{
-		{At: 500 * time.Millisecond, R: 130.86614173228347, C: color.RGBA{255, 38, 38, 255}},
-		{At: 1000 * time.Millisecond, R: 21.732283464566929, C: color.RGBA{38, 146, 255, 255}},
-		{At: 2000 * time.Millisecond, R: 240, C: color.RGBA{255, 38, 38, 255}},
+		{Lifecycle: render.Lifecycle{Start: 2000 * time.Millisecond}, R: 240, C: color.RGBA{255, 38, 38, 255}},
+		{Lifecycle: render.Lifecycle{Start: 500 * time.Millisecond}, R: 130.86614173228347, C: color.RGBA{255, 38, 38, 255}},
+		{Lifecycle: render.Lifecycle{Start: 1000 * time.Millisecond}, R: 21.732283464566929, C: color.RGBA{38, 146, 255, 255}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Place returned %d circles, want %d", len(got), len(want))
 	}
 	for i, c := range got {
-		if c.At != want[i].At {
-			t.Errorf("circles[%d].At = %v, want %v (sorted by birth, lead-in added)", i, c.At, want[i].At)
+		if c.Start != want[i].Start {
+			t.Errorf("circles[%d].Start = %v, want %v (input order preserved, lead-in added)", i, c.Start, want[i].Start)
 		}
 		if math.Abs(c.R-want[i].R) > 1e-9 {
 			t.Errorf("circles[%d].R = %v, want %v", i, c.R, want[i].R)
@@ -100,16 +101,19 @@ func TestPlace(t *testing.T) {
 // beat-domain growth span (spec §5).
 func TestPlace_LifecycleFields(t *testing.T) {
 	notes := []timeline.Note{{
-		Start: 500 * time.Millisecond, End: 1500 * time.Millisecond, Fade: 500 * time.Millisecond,
-		StartBeat: 1, EndBeat: 3, Key: 60, Vel: 64,
+		Lifecycle: timeline.Lifecycle{
+			Start: 500 * time.Millisecond, End: 1500 * time.Millisecond, Fade: 500 * time.Millisecond,
+			StartBeat: 1, EndBeat: 3,
+		},
+		Key: 60, Vel: 64,
 	}}
 	got := circles.Place(notes, 1, 500*time.Millisecond)
 	if len(got) != 1 {
 		t.Fatalf("Place returned %d circles, want 1", len(got))
 	}
 	c := got[0]
-	if c.At != time.Second {
-		t.Errorf("At = %v, want 1s (lead-in + start)", c.At)
+	if c.Start != time.Second {
+		t.Errorf("Start = %v, want 1s (lead-in + start)", c.Start)
 	}
 	if c.End != 2*time.Second {
 		t.Errorf("End = %v, want 2s (lead-in + note end)", c.End)
@@ -126,7 +130,7 @@ func TestPlace_LifecycleFields(t *testing.T) {
 func TestPlace_SeededReproducibility(t *testing.T) {
 	notes := make([]timeline.Note, 16)
 	for i := range notes {
-		notes[i] = timeline.Note{Start: time.Duration(i) * 100 * time.Millisecond, Key: uint8(60 + i), Vel: uint8(30 + 4*i)}
+		notes[i] = timeline.Note{Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * 100 * time.Millisecond}, Key: uint8(60 + i), Vel: uint8(30 + 4*i)}
 	}
 	a := circles.Place(notes, 42, 0)
 	b := circles.Place(notes, 42, 0)
@@ -143,7 +147,7 @@ func TestPlace_SeededReproducibility(t *testing.T) {
 func TestPlace_FullyInFrameAtBirth(t *testing.T) {
 	notes := make([]timeline.Note, 64)
 	for i := range notes {
-		notes[i] = timeline.Note{Start: time.Duration(i) * 10 * time.Millisecond, Key: uint8(i), Vel: uint8(1 + i%127)}
+		notes[i] = timeline.Note{Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * 10 * time.Millisecond}, Key: uint8(i), Vel: uint8(1 + i%127)}
 	}
 	for seed := int64(0); seed < 8; seed++ {
 		for _, c := range circles.Place(notes, seed, 0) {

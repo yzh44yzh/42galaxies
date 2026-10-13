@@ -25,16 +25,32 @@ const (
 	fadeBeats    = 1.0
 )
 
+// Lifecycle is a note's full lifecycle span (spec §3, §5): wall-clock
+// NoteOn/NoteOff from the tempo map, the fade-out after NoteOff (one beat
+// at the NoteOff tempo), and the beat-domain growth span.
+type Lifecycle struct {
+	Start, End time.Duration // wall-clock NoteOn/NoteOff
+	Fade       time.Duration // fade-out: one beat at the NoteOff tempo
+	// StartBeat/EndBeat are the span in beats (ticks/TPQN),
+	// tempo-independent: growth while sustained is measured in beats.
+	StartBeat, EndBeat float64
+}
+
+// Shifted returns the lifecycle moved dt later on the wall-clock timeline
+// (e.g. onto the video timeline by the lead-in); the fade length and the
+// beat domain are unchanged.
+func (l Lifecycle) Shifted(dt time.Duration) Lifecycle {
+	l.Start += dt
+	l.End += dt
+	return l
+}
+
 // Note is one note in the score with its full lifecycle span. Only NoteOn
 // events with velocity > 0 start notes; a velocity-0 NoteOn is a NoteOff,
 // which gomidi reports as such (spec §3).
 type Note struct {
-	Start, End time.Duration // wall-clock NoteOn/NoteOff from the tempo map
-	Fade       time.Duration // fade-out: one beat at the NoteOff tempo
-	// StartBeat/EndBeat are the note's span in beats (ticks/TPQN),
-	// tempo-independent: growth while sustained is measured in beats (spec §5).
-	StartBeat, EndBeat float64
-	Key, Vel           uint8
+	Lifecycle
+	Key, Vel uint8
 }
 
 // Timeline is a MIDI file's wall-clock timeline: its notes (sorted by start
@@ -154,13 +170,15 @@ func Read(r io.Reader) (*Timeline, error) {
 	}
 	for _, s := range spans {
 		tl.Notes = append(tl.Notes, Note{
-			Start:     time.Duration(f.TimeAt(s.start)) * time.Microsecond,
-			End:       time.Duration(f.TimeAt(s.end)) * time.Microsecond,
-			Fade:      time.Duration(f.TimeAt(s.end+ticks(fadeBeats))-f.TimeAt(s.end)) * time.Microsecond,
-			StartBeat: float64(s.start) / float64(tpqn),
-			EndBeat:   float64(s.end) / float64(tpqn),
-			Key:       s.key,
-			Vel:       s.vel,
+			Lifecycle: Lifecycle{
+				Start:     time.Duration(f.TimeAt(s.start)) * time.Microsecond,
+				End:       time.Duration(f.TimeAt(s.end)) * time.Microsecond,
+				Fade:      time.Duration(f.TimeAt(s.end+ticks(fadeBeats))-f.TimeAt(s.end)) * time.Microsecond,
+				StartBeat: float64(s.start) / float64(tpqn),
+				EndBeat:   float64(s.end) / float64(tpqn),
+			},
+			Key: s.key,
+			Vel: s.vel,
 		})
 	}
 	return tl, nil

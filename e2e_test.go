@@ -70,15 +70,16 @@ func frameCount(t *testing.T, mp4 string) int {
 	return n
 }
 
-func close(a, b, tol int) bool { return a > b-tol && a < b+tol }
+// near reports whether a is within tol of b.
+func near(a, b, tol int) bool { return a > b-tol && a < b+tol }
 
 // nearColor reports whether the pixel at (x, y) is within tol per channel of
 // want (decoded video never matches the rendered RGBA exactly).
 func nearColor(img image.Image, x, y int, want color.RGBA, tol int) bool {
 	r, g, b, _ := img.At(x, y).RGBA()
-	return close(int(r>>8), int(want.R), tol) &&
-		close(int(g>>8), int(want.G), tol) &&
-		close(int(b>>8), int(want.B), tol)
+	return near(int(r>>8), int(want.R), tol) &&
+		near(int(g>>8), int(want.G), tol) &&
+		near(int(b>>8), int(want.B), tol)
 }
 
 // channel reads one color channel ('r', 'g', 'b') of the pixel at (x, y).
@@ -127,7 +128,6 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 	X, Y float64
 	R    float64
 	C    color.RGBA
-	At   time.Duration
 } {
 	t.Helper()
 	tl, err := timeline.Read(bytes.NewReader(data))
@@ -139,10 +139,9 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 		X, Y float64
 		R    float64
 		C    color.RGBA
-		At   time.Duration
 	}, len(cs))
 	for i, c := range cs {
-		out[i].X, out[i].Y, out[i].R, out[i].C, out[i].At = c.X, c.Y, c.R, c.C, c.At
+		out[i].X, out[i].Y, out[i].R, out[i].C = c.X, c.Y, c.R, c.C
 	}
 	return out
 }
@@ -355,9 +354,9 @@ func diffPixels(a, b image.Image, tol int) int {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			ar, ag, ab, _ := a.At(x, y).RGBA()
 			br, bg, bb, _ := b.At(x, y).RGBA()
-			if !close(int(ar>>8), int(br>>8), tol) ||
-				!close(int(ag>>8), int(bg>>8), tol) ||
-				!close(int(ab>>8), int(bb>>8), tol) {
+			if !near(int(ar>>8), int(br>>8), tol) ||
+				!near(int(ag>>8), int(bg>>8), tol) ||
+				!near(int(ab>>8), int(bb>>8), tol) {
 				n++
 			}
 		}

@@ -14,6 +14,8 @@ import (
 	"os/exec"
 	"sort"
 	"time"
+
+	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
 // Output parameters (spec §9).
@@ -37,23 +39,27 @@ func frameAt(t time.Duration) int {
 	return int(math.Round(t.Seconds() * FPS))
 }
 
+// Lifecycle is a circle's span on the video timeline: the note's lifecycle
+// shifted by the lead-in. Aliased from the timeline package so a note's
+// lifecycle carries onto its circle without a field-by-field copy.
+type Lifecycle = timeline.Lifecycle
+
 // Circle is one circle in the scene with its full lifecycle (spec §5): born
-// at At with target radius R, growing while sustained, freezing at End, then
-// fading over Fade and removed when fully transparent. At is frame-quantized
-// at render time: the circle first appears on the frame nearest to At.
+// at Start with target radius R, growing while sustained, freezing at End,
+// then fading over Fade and removed when fully transparent. Start is
+// frame-quantized at render time: the circle first appears on the frame
+// nearest to Start.
 type Circle struct {
 	X, Y float64    // center, pixels
 	R    float64    // target radius (radius at birth), pixels
 	C    color.RGBA // fill color, opaque
-	At   time.Duration
-	// End is the NoteOff time: growth freezes and the fade starts. Fade is
-	// the alpha 1→0 span after End; Fade ≤ 0 removes the circle right after
-	// End. Both are on the video timeline (lead-in included).
-	End, Fade time.Duration
-	// StartBeat/EndBeat are the song beats (ticks/TPQN) at NoteOn/NoteOff:
-	// the growth domain. Growth at time t follows the beats elapsed since
-	// StartBeat, clamped to EndBeat (spec §5).
-	StartBeat, EndBeat float64
+	// Lifecycle on the video timeline (lead-in included): birth at Start,
+	// NoteOff at End (growth freezes, fade starts), fade 1→0 over Fade;
+	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
+	// the song beats (ticks/TPQN) at NoteOn/NoteOff: the growth domain.
+	// Growth at time t follows the beats elapsed since StartBeat, clamped
+	// to EndBeat (spec §5).
+	Lifecycle
 }
 
 // growthPerBeat is how much of its target radius a sustained circle gains
@@ -70,21 +76,22 @@ type Scene struct {
 	beatsAt func(time.Duration) float64
 }
 
-// NewScene returns a Scene drawing circles over bg. Circles are stably
-// sorted by birth time, so later-born circles composite on top (painter's
-// order, spec §7). beatsAt maps video time to song beats (the inverse tempo
-// map) and drives growth; nil means no growth (circles hold target radius).
+// NewScene returns a Scene drawing circles over bg. The scene owns the
+// birth-order invariant: it stably sorts a copy of circles by birth time,
+// so later-born circles composite on top (painter's order, spec §7).
+// beatsAt maps video time to song beats (the inverse tempo map) and drives
+// growth; nil means no growth (circles hold target radius).
 func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float64) *Scene {
 	cs := make([]Circle, len(circles))
 	copy(cs, circles)
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].At < cs[j].At })
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Start < cs[j].Start })
 	s := &Scene{circles: cs, bg: bg, masks: map[int]*image.Alpha{}, beatsAt: beatsAt}
 	if s.beatsAt == nil {
 		s.beatsAt = func(time.Duration) float64 { return 0 }
 	}
 	s.birth = make([]int, len(cs))
 	for i, c := range cs {
-		s.birth[i] = frameAt(c.At)
+		s.birth[i] = frameAt(c.Start)
 	}
 	return s
 }
@@ -94,11 +101,17 @@ func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float
 func (s *Scene) VideoEnd() time.Duration {
 	var end time.Duration
 	for _, c := range s.circles {
-		if e := c.End + c.Fade; e > end {
+		if e := c.goneAt(); e > end {
 			end = e
 		}
 	}
 	return end
+}
+
+// goneAt is the moment the circle has fully faded: sustained until End,
+// then the fade runs out over Fade (spec §5).
+func (c Circle) goneAt() time.Duration {
+	return c.End + c.Fade
 }
 
 // Frame renders frame f: the background plus every circle alive at f, in

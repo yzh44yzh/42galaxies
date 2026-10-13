@@ -54,7 +54,7 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 		{508 * time.Millisecond, 30}, // 30.48 rounds down
 		{512 * time.Millisecond, 31}, // 30.72 rounds up
 	} {
-		c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: tc.at, End: sustained, Fade: time.Second}
+		c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: tc.at, End: sustained, Fade: time.Second}}
 		s := render.NewScene([]render.Circle{c}, black, nil)
 
 		if tc.wantFrame > 0 {
@@ -77,8 +77,8 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 // order: the later-born circle covers the earlier one in the overlap, and the
 // scene sorts by birth time itself (spec §7).
 func TestScene_LaterBornOnTop(t *testing.T) {
-	first := render.Circle{X: 1000, Y: 720, R: 200, C: red, At: 0, End: sustained, Fade: time.Second}
-	second := render.Circle{X: 1200, Y: 720, R: 200, C: cyan, At: time.Second, End: sustained, Fade: time.Second}
+	first := render.Circle{X: 1000, Y: 720, R: 200, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second}}
+	second := render.Circle{X: 1200, Y: 720, R: 200, C: cyan, Lifecycle: render.Lifecycle{Start: time.Second, End: sustained, Fade: time.Second}}
 	// Passed in reverse birth order on purpose: the scene must sort.
 	s := render.NewScene([]render.Circle{second, first}, black, nil)
 
@@ -99,7 +99,7 @@ func TestScene_LaterBornOnTop(t *testing.T) {
 // Circle stamps are antialiased analytically: full coverage inside the rim, a
 // ~1.5px linear coverage ramp at the rim, zero coverage outside (spec §8).
 func TestScene_AntialiasedRim(t *testing.T) {
-	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: sustained, Fade: time.Second}
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second}}
 	img := render.NewScene([]render.Circle{c}, black, nil).Frame(0)
 
 	if got := rgbaAt(img, 500, 500); got != red {
@@ -121,7 +121,7 @@ func TestScene_AntialiasedRim(t *testing.T) {
 // (spec §8).
 func TestScene_RadiusQuantizedTo1px(t *testing.T) {
 	frame := func(r float64) *image.RGBA {
-		c := render.Circle{X: 500, Y: 500, R: r, C: red, At: 0, End: sustained, Fade: time.Second}
+		c := render.Circle{X: 500, Y: 500, R: r, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second}}
 		return render.NewScene([]render.Circle{c}, black, nil).Frame(0)
 	}
 	a, b, c := frame(100.2), frame(100.4), frame(104.6)
@@ -149,8 +149,7 @@ func TestScene_Growth(t *testing.T) {
 	beatsAt := func(d time.Duration) float64 { return 2 * d.Seconds() } // 120 BPM
 	c := render.Circle{
 		X: 1000, Y: 720, R: 100, C: red,
-		At: 0, End: time.Second, Fade: time.Second,
-		StartBeat: 0, EndBeat: 2, // NoteOff at beat 2 = t 1.0s at 120 BPM
+		Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: time.Second, StartBeat: 0, EndBeat: 2}, // NoteOff at beat 2 = t 1.0s at 120 BPM
 	}
 	s := render.NewScene([]render.Circle{c}, black, beatsAt)
 	for _, tc := range []struct {
@@ -173,7 +172,7 @@ func TestScene_Growth(t *testing.T) {
 // Without a beatsAt the scene cannot map time to beats, so circles hold their
 // target radius while sustained (unit tests for static scenes rely on this).
 func TestScene_NilBeatsAtMeansNoGrowth(t *testing.T) {
-	c := render.Circle{X: 1000, Y: 720, R: 100, C: red, At: 0, End: sustained, Fade: time.Second, StartBeat: 1, EndBeat: 99}
+	c := render.Circle{X: 1000, Y: 720, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second, StartBeat: 1, EndBeat: 99}}
 	s := render.NewScene([]render.Circle{c}, black, nil)
 	if got := extent(s.Frame(600), 1000, 720, black); got != 100 {
 		t.Errorf("extent = %d, want 100 (no growth without a tempo map)", got)
@@ -184,7 +183,7 @@ func TestScene_NilBeatsAtMeansNoGrowth(t *testing.T) {
 // is removed at alpha 0 (spec §5). Fade 0.5s from t=1.0s: half-faded at
 // t=1.25s, gone at t=1.5s.
 func TestScene_Fade(t *testing.T) {
-	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: time.Second, Fade: 500 * time.Millisecond}
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: 500 * time.Millisecond}}
 	s := render.NewScene([]render.Circle{c}, black, nil)
 
 	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
@@ -210,7 +209,7 @@ func TestScene_Fade(t *testing.T) {
 
 // A zero fade removes the circle right after its End (no fade span).
 func TestScene_ZeroFadeRemovedAfterEnd(t *testing.T) {
-	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: time.Second, Fade: 0}
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: 0}}
 	s := render.NewScene([]render.Circle{c}, black, nil)
 	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
 		t.Errorf("at End (t=1.0s): center = %v, want %v", got, red)
@@ -224,9 +223,9 @@ func TestScene_ZeroFadeRemovedAfterEnd(t *testing.T) {
 // replaces the fixed tail (spec §4).
 func TestScene_VideoEnd(t *testing.T) {
 	cs := []render.Circle{
-		{At: 0, End: time.Second, Fade: 500 * time.Millisecond},                   // gone 1.5s
-		{At: 0, End: 2 * time.Second, Fade: time.Second},                          // gone 3.0s
-		{At: 3 * time.Second, End: 4 * time.Second, Fade: 250 * time.Millisecond}, // gone 4.25s
+		{Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: 500 * time.Millisecond}},                   // gone 1.5s
+		{Lifecycle: render.Lifecycle{Start: 0, End: 2 * time.Second, Fade: time.Second}},                          // gone 3.0s
+		{Lifecycle: render.Lifecycle{Start: 3 * time.Second, End: 4 * time.Second, Fade: 250 * time.Millisecond}}, // gone 4.25s
 	}
 	if got := render.NewScene(cs, black, nil).VideoEnd(); got != 4250*time.Millisecond {
 		t.Errorf("VideoEnd = %v, want 4.25s (max End+Fade)", got)
