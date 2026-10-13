@@ -1,0 +1,27 @@
+# 42galaxies
+
+A CLI tool that generates video animation perfectly in sync with a music track. Input is a MIDI file (later: audio); output is a silent MP4.
+
+## Language
+
+**Circle**:
+The single visual entity of the PoC. Born on a note's `NoteOn` at its target radius, grows in sync with the tempo while the note sustains, fades after `NoteOff`, and is removed when fully transparent.
+_Avoid_: bubble, blob, shape
+
+**Target radius**:
+A circle's radius at birth, linearly mapped from the note's velocity (0–127 → ~20–240px at 2560×1440).
+
+**Pitch class**:
+Note number mod 12. Determines circle color via a hue wheel, so all octaves of the same pitch share a color.
+
+**Tempo map**:
+The full sequence of tempo-change events in a MIDI file, used to convert MIDI ticks to wall-clock seconds. Honored in full, including mid-song tempo changes.
+
+**Frame quantization**:
+Snapping note-event timestamps to 60fps frame boundaries, giving at most ±8.3ms of visual timing error.
+
+**Lead-in**:
+A fixed span of video time before the first note event.
+
+**Fade**:
+The transparency ramp a circle undergoes after `NoteOff`: from opaque to fully transparent over exactly one beat at the tempo current at `NoteOff`.
