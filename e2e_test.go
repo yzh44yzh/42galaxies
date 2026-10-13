@@ -6,6 +6,7 @@ package main
 // the CLI wiring uses (default seed 1, lead-in 0.5s).
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"image"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/miditest"
+	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
@@ -540,4 +542,126 @@ func TestEndToEnd_Chord(t *testing.T) {
 			t.Errorf("pitch class %d: only %d px of its color visible, want a substantial circle (≥20000)", pc, n)
 		}
 	}
+}
+
+// Acceptance (spec §10): the repo's sample renders with the approved
+// motion. Rendered through the CLI at a reduced 640×360 resolution to keep
+// the test fast; no pixel-exact comparison against the prototype video.
+//
+// pantera_rosa.mid: 90 BPM, TPQN 480, 139 notes, one track ending at tick
+// 46560 (97 beats). The first NoteOn is at beat 1 (t=0.667s → frame 70 with
+// the 0.5s lead-in); the last NoteOff is at tick 46559 (t≈64.665s) with a
+// one-beat fade (0.667s), so the video is 0.5+64.665+0.667 = 65.832s →
+// ceil(3949.92) = 3950 frames.
+func TestEndToEnd_PanteraRosaSample(t *testing.T) {
+	if testing.Short() {
+		t.Skip("acceptance render of the full sample")
+	}
+	requireFFmpeg(t)
+	// Reduced resolution for speed; the spec'd 2560×1440 is restored after.
+	oldW, oldH := render.Width, render.Height
+	render.Width, render.Height = 640, 360
+	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
+
+	const wantFrames = 3950
+	out := filepath.Join(t.TempDir(), "pantera.mp4")
+	if err := run([]string{"samples/pantera_rosa.mid", "-o", out}, io.Discard); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if got := frameCount(t, out); got != wantFrames {
+		t.Errorf("video = %d frames, want %d (0.5s lead-in + last fade ending 65.332s in)", got, wantFrames)
+	}
+
+	// The first circle appears at the first note's frame (70): the frame
+	// before is still plain background at the circle's center.
+	f, err := os.Open("samples/pantera_rosa.mid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := timeline.Read(f)
+	f.Close()
+	if err != nil {
+		t.Fatalf("timeline.Read: %v", err)
+	}
+	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond)
+	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
+	if nearColor(decodeFrame(t, out, 69), cx, cy, cs[0].C, 16) {
+		t.Errorf("frame 69 (before the first note): circle color already visible at (%d,%d)", cx, cy)
+	}
+	if !nearColor(decodeFrame(t, out, 70), cx, cy, cs[0].C, 16) {
+		t.Errorf("frame 70 (first note): pixel (%d,%d) is not the first circle's color %v", cx, cy, cs[0].C)
+	}
+
+	// Content appears then disappears: the non-black pixel counts start at
+	// 0, rise once notes begin, and fall back to 0 by the last frame.
+	counts := nonBlackCounts(t, out)
+	if len(counts) != wantFrames {
+		t.Fatalf("decoded %d frames, want %d", len(counts), wantFrames)
+	}
+	for i := 0; i < 70; i++ {
+		if counts[i] != 0 {
+			t.Errorf("frame %d: %d non-black px before the first note (frame 70), want 0", i, counts[i])
+			break
+		}
+	}
+	if counts[70] == 0 {
+		t.Error("frame 70 (first note): no content, want the first circle visible")
+	}
+	peak, lastNonBlack := 0, -1
+	for i, n := range counts {
+		if n > peak {
+			peak = n
+		}
+		if n > 0 {
+			lastNonBlack = i
+		}
+	}
+	if peak < 2000 {
+		t.Errorf("peak content = %d px, want a substantial scene (≥2000)", peak)
+	}
+	if lastNonBlack <= 70 || lastNonBlack >= wantFrames-1 {
+		t.Errorf("content last visible on frame %d, want strictly between the first note (70) and the last frame (%d)", lastNonBlack, wantFrames-1)
+	}
+	if counts[wantFrames-1] != 0 {
+		t.Errorf("last frame: %d non-black px, want 0 — the video ends when the last circle has fully faded", counts[wantFrames-1])
+	}
+}
+
+// nonBlackCounts decodes the whole video in one ffmpeg pass and counts, per
+// frame, the pixels clearly above the black background: any channel > 32.
+// Fade tails (≤ ~6/255 in the last frames) and h264 codec noise on black
+// stay well below that threshold.
+func nonBlackCounts(t *testing.T, mp4 string) []int {
+	t.Helper()
+	cmd := exec.Command("ffmpeg", "-i", mp4, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("ffmpeg stdout: %v", err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting ffmpeg: %v", err)
+	}
+	frame := make([]byte, render.Width*render.Height*4)
+	var counts []int
+	br := bufio.NewReaderSize(stdout, 1<<20)
+	for {
+		if _, err := io.ReadFull(br, frame); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("decoding %s: %v\nffmpeg output: %s", mp4, err, bytes.TrimSpace(stderr.Bytes()))
+		}
+		n := 0
+		for i := 0; i < len(frame); i += 4 {
+			if frame[i] > 32 || frame[i+1] > 32 || frame[i+2] > 32 {
+				n++
+			}
+		}
+		counts = append(counts, n)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("decoding %s: %v\nffmpeg output: %s", mp4, err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return counts
 }

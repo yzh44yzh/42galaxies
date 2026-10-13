@@ -18,12 +18,15 @@ import (
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
-// Output parameters (spec §9).
-const (
+// Output parameters (spec §9). Var, not const, so tests can render smaller
+// frames; the CLI never changes them.
+var (
 	Width  = 2560
 	Height = 1440
-	FPS    = 60
 )
+
+// FPS is the frame rate: frame N shows time t = N/FPS s (spec §4).
+const FPS = 60
 
 // FrameCount is the frame-quantized length of a video: the video covers its
 // full duration, so a fractional frame count rounds up — the video ends when

@@ -151,7 +151,7 @@ func TestPlace_FullyInFrameAtBirth(t *testing.T) {
 	}
 	for seed := int64(0); seed < 8; seed++ {
 		for _, c := range circles.Place(notes, seed, 0) {
-			if c.X < c.R || c.X > render.Width-c.R || c.Y < c.R || c.Y > render.Height-c.R {
+			if c.X < c.R || c.X > float64(render.Width)-c.R || c.Y < c.R || c.Y > float64(render.Height)-c.R {
 				t.Errorf("seed %d: circle at (%v,%v) r=%v not fully in %dx%d frame",
 					seed, c.X, c.Y, c.R, render.Width, render.Height)
 			}

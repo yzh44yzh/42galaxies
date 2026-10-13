@@ -48,8 +48,8 @@ func Place(notes []timeline.Note, seed int64, leadIn time.Duration) []render.Cir
 	rng := rand.New(rand.NewSource(seed))
 	for i := range cs {
 		r := cs[i].R
-		cs[i].X = r + rng.Float64()*(render.Width-2*r)
-		cs[i].Y = r + rng.Float64()*(render.Height-2*r)
+		cs[i].X = r + rng.Float64()*(float64(render.Width)-2*r)
+		cs[i].Y = r + rng.Float64()*(float64(render.Height)-2*r)
 	}
 	return cs
 }
