@@ -1,0 +1,85 @@
+# PoC Spec: MIDI → circles video
+
+The locked specification for the 42galaxies proof of concept. Complete enough that an implementation session needs no further decisions. Produced by wayfinder map [#1](https://github.com/yzh44yzh/42galaxies/issues/1); vocabulary follows [GLOSSARY.md](../GLOSSARY.md).
+
+## 1. What it is
+
+A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated circles, perfectly in sync with the music:
+
+```
+42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]
+```
+
+No config file, no subcommands. Defaults: `--seed 1`, `--background black`, `--lead-in 0.5`.
+
+## 2. Scope
+
+**In:** one MIDI file in, one video out; all channels/voices merged into a single note stream; one visual entity (the circle).
+
+**Out** (the `idea.md` "Improving" section, each a future effort): per-channel/voice-distinct animation, interval/chord/harmony recognition, audio-file input, real-time input, h265.
+
+## 3. MIDI ingestion
+
+Library: **`gitlab.com/gomidi/midi/v2`** (`smf` subpackage) — full tempo map via `SMF.TempoChanges()`, tempo-aware tick→seconds via `SMF.TimeAt()`, MIT license, actively maintained. (Research: [#2](https://github.com/yzh44yzh/42galaxies/issues/2).)
+
+- Read `NoteOn` (velocity > 0) and `NoteOff` events with absolute tick positions, note number, velocity.
+- `NoteOn` with velocity 0 **is** a `NoteOff` (gomidi: `GetNoteEnd` handles natively).
+- **Hanging notes** (no `NoteOff` by end of track): `NoteOff` taken at end-of-track.
+- **Minimum note duration**: a note shorter than **half a beat** (TPQN/2 ticks) is treated as sustaining for half a beat. Tunable constant.
+- Tempo: the full tempo map is honored, including mid-song changes. All beat math uses quarter notes (`ticks / TPQN`).
+- SMPTE-timebase files: reject with a clear error (PoC limitation).
+
+## 4. Timeline and sync
+
+- 60 fps; **frame N shows time t = N/60 s** exactly (offline deterministic rendering, never real-time capture). Note events are frame-quantized: max visual timing error ±8.3 ms.
+- The video timeline starts with a fixed **lead-in** (default 0.5 s) before the first note event.
+- **Video length**: ends when the last circle has fully faded. No cap.
+
+## 5. Circle lifecycle
+
+A circle is born on `NoteOn` and removed when fully transparent:
+
+| Phase | Rule |
+| --- | --- |
+| Birth | Appears at its **target radius** (not 0), fully opaque |
+| Sustain | Grows **+25% of target radius per beat** (ticks/TPQN; tempo-independent beat count), linear, unbounded. Tunable constant. |
+| `NoteOff` | Growth freezes at the radius reached |
+| Fade | Alpha ramps linearly 1 → 0 over **exactly one beat** at the tempo current at `NoteOff` (`TimeAt(end + TPQN) − TimeAt(end)`) |
+
+## 6. Visual mapping
+
+- **Color**: pitch class (`note % 12`) → hue wheel, HSV `(pc/12, 0.85, 1.0)`. Octaves share color.
+- **Target radius**: linear map of velocity 0–127 → **20–240 px at 2560×1440**, scaled proportionally with frame height. Tunable range.
+- **Position**: uniform random within the frame with margin ≥ target radius (fully in-frame **at birth**), from a **seeded RNG** (`--seed`, default 1 → reproducible runs). Grown circles may clip at the frame edges; no re-positioning, no radius clamping.
+- **Background**: solid `--background` fill (black default, white optional).
+
+## 7. Compositing
+
+Circles overlap freely and composite with **plain source-over alpha**, later-born circles drawn on top (painter's order). No additive blending, no collision avoidance. Chords are simply several circles born in the same frame.
+
+## 8. Rendering pipeline
+
+- **Offline, deterministic**: per frame, evaluate all active circles at that frame's timestamp and draw.
+- **Circle stamps**: antialiased circle masks generated **analytically** (per-pixel signed distance to the rim, ~1.5 px linear coverage ramp). Cache masks keyed by radius quantized to 1 px; fade is applied via the uniform source color's alpha in `draw.DrawMask`, so one mask serves all colors and fade levels.
+  - ⚠️ Do **not** rasterize per-circle cubic paths with `x/image/vector`'s bbox rasterizer: it produced fill artifacts (~9% area loss, position-dependent) in the prototype ([#5](https://github.com/yzh44yzh/42galaxies/issues/5)). The stamp-cache pattern itself is unaffected — only mask *generation* changes.
+- **Stack**: Go stdlib `image`, `image/draw` (+ `golang.org/x/image` as needed). Headless, no GPU/window. Frames are independent → sharding across goroutines is allowed but optional. (Research: [#3](https://github.com/yzh44yzh/42galaxies/issues/3) — benchmarked 72 fps single-threaded / 219 fps parallel at 1440p with 200 overlapping circles; a 3-minute track renders in ~2.5 min.)
+- **Encoding**: pipe raw RGBA frames to an `ffmpeg` subprocess (no cgo/bindings):
+
+  ```
+  ffmpeg -y -f rawvideo -pix_fmt rgba -s 2560x1440 -r 60 -i pipe:0 \
+         -c:v libx264 -pix_fmt yuv420p -crf 20 out.mp4
+  ```
+
+## 9. Output parameters
+
+h264 video, mp4 container, **no audio track**, 2560×1440, 60 fps.
+
+## 10. Acceptance
+
+- `42galaxies samples/pantera_rosa.mid -o out.mp4` reproduces the prototype's approved motion (see [#5](https://github.com/yzh44yzh/42galaxies/issues/5)) at full resolution.
+- Deterministic: same input + same seed → byte-identical frames.
+- Sync: a note's `NoteOn` frame corresponds to its tempo-map timestamp within one frame (±8.3 ms).
+
+## Tunable constants (implementation surface)
+
+Growth rate (0.25/beat), fade length (1 beat), minimum note duration (½ beat), radius range (20–240 px @1440p), lead-in (0.5 s), seed (1), HSV saturation/value (0.85/1.0), CRF (20).
