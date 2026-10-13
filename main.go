@@ -79,14 +79,14 @@ func run(args []string, stderr io.Writer) error {
 		return fmt.Errorf("opening input: %w", err)
 	}
 	defer f.Close()
-	notes, trackDur, err := timeline.Notes(f)
+	tl, err := timeline.Read(f)
 	if err != nil {
 		return err
 	}
 
 	leadInDur := time.Duration(*leadIn * float64(time.Second))
-	cs := circles.Place(notes, *seed, leadInDur)
+	cs := circles.Place(tl.Notes, *seed, leadInDur)
 	scene := render.NewScene(cs, bg)
-	length := leadInDur + trackDur + tail
+	length := leadInDur + tl.Duration + tail
 	return render.Encode(*out, render.FrameCount(length), scene)
 }

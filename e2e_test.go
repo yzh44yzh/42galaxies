@@ -86,11 +86,11 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 	At   time.Duration
 } {
 	t.Helper()
-	notes, _, err := timeline.Notes(bytes.NewReader(data))
+	tl, err := timeline.Read(bytes.NewReader(data))
 	if err != nil {
-		t.Fatalf("timeline.Notes: %v", err)
+		t.Fatalf("timeline.Read: %v", err)
 	}
-	cs := circles.Place(notes, seed, 500*time.Millisecond)
+	cs := circles.Place(tl.Notes, seed, 500*time.Millisecond)
 	out := make([]struct {
 		X, Y float64
 		R    float64

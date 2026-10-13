@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 
 	"gitlab.com/gomidi/midi/v2/smf"
@@ -16,59 +17,159 @@ import (
 // not support (spec §3).
 var ErrSMPTE = errors.New("SMPTE-timebase MIDI files are not supported")
 
-// Note is one note in the score. Only NoteOn events with velocity > 0 become
-// notes; a velocity-0 NoteOn is a NoteOff, which gomidi reports as such
-// (spec §3).
+// Tunable note spans (spec §3, §5): a note sustains at least minNoteBeats
+// (its NoteOff is pushed back if earlier), and its fade lasts fadeBeats at
+// the tempo current at NoteOff.
+const (
+	minNoteBeats = 0.5
+	fadeBeats    = 1.0
+)
+
+// Note is one note in the score with its full lifecycle span. Only NoteOn
+// events with velocity > 0 start notes; a velocity-0 NoteOn is a NoteOff,
+// which gomidi reports as such (spec §3).
 type Note struct {
-	Start    time.Duration // wall-clock NoteOn time, from the tempo map
-	Key, Vel uint8
+	Start, End time.Duration // wall-clock NoteOn/NoteOff from the tempo map
+	Fade       time.Duration // fade-out: one beat at the NoteOff tempo
+	// StartBeat/EndBeat are the note's span in beats (ticks/TPQN),
+	// tempo-independent: growth while sustained is measured in beats (spec §5).
+	StartBeat, EndBeat float64
+	Key, Vel           uint8
 }
 
-// TrackDuration returns the wall-clock time from the start of the MIDI file
-// to its last event, honoring every tempo change in the file.
-func TrackDuration(r io.Reader) (time.Duration, error) {
-	_, d, err := Notes(r)
-	return d, err
+// Timeline is a MIDI file's wall-clock timeline: its notes (sorted by start
+// time), its duration, and the tempo map needed to convert wall-clock time
+// back to beats.
+type Timeline struct {
+	Notes    []Note
+	Duration time.Duration // wall-clock time of the last event in the file
+
+	smf      *smf.SMF
+	tpqn     int64
+	searchHi int64 // upper tick bound for BeatsAt's binary search
 }
 
-// Notes reads a Standard MIDI File and returns every note in it (all tracks
-// and channels merged, in file order) together with the track duration.
-// Wall-clock times honor the full tempo map (spec §3).
-func Notes(r io.Reader) ([]Note, time.Duration, error) {
+// Read parses a Standard MIDI File: every note (all tracks and channels
+// merged), the track duration, and the tempo map. NoteOffs are matched to
+// NoteOns per channel and key, first-open first-closed; hanging notes (no
+// NoteOff by end of track) end at end-of-track; notes shorter than half a
+// beat are treated as sustaining for half a beat (spec §3).
+func Read(r io.Reader) (*Timeline, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
-		return nil, 0, fmt.Errorf("reading MIDI: %w", err)
+		return nil, fmt.Errorf("reading MIDI: %w", err)
 	}
 	// gomidi panics on SMPTE-timebase files, so reject them up front: the
 	// high bit of the header division field marks a SMPTE timebase.
 	// Malformed headers fall through to gomidi's own error reporting.
 	if len(data) >= 14 && string(data[:4]) == "MThd" && data[12]&0x80 != 0 {
-		return nil, 0, ErrSMPTE
+		return nil, ErrSMPTE
 	}
 
 	f, err := smf.ReadFrom(bytes.NewReader(data))
 	if err != nil {
-		return nil, 0, fmt.Errorf("reading MIDI: %w", err)
+		return nil, fmt.Errorf("reading MIDI: %w", err)
+	}
+	tpqn := int64(960)
+	if mt, ok := f.TimeFormat.(smf.MetricTicks); ok {
+		tpqn = int64(mt.Resolution())
 	}
 
-	at := func(ticks int64) time.Duration {
-		return time.Duration(f.TimeAt(ticks)) * time.Microsecond
+	type pending struct {
+		tick     int64
+		key, vel uint8
 	}
-	var maxTicks int64
-	var notes []Note
+	type span struct {
+		start, end int64 // absolute ticks
+		key, vel   uint8
+	}
+	open := map[uint16][]pending{} // channel<<8 | key → unmatched NoteOns
+	var spans []span
+	var maxTick int64
 	for _, tr := range f.Tracks {
 		var abs int64
 		for _, e := range tr {
 			abs += int64(e.Delta)
-			if abs > maxTicks {
-				maxTicks = abs
+			if abs > maxTick {
+				maxTick = abs
 			}
 			var ch, key, vel uint8
-			if smf.Message(e.Message).GetNoteStart(&ch, &key, &vel) {
-				notes = append(notes, Note{Start: at(abs), Key: key, Vel: vel})
+			msg := smf.Message(e.Message)
+			switch {
+			case msg.GetNoteStart(&ch, &key, &vel):
+				k := uint16(ch)<<8 | uint16(key)
+				open[k] = append(open[k], pending{abs, key, vel})
+			case msg.GetNoteEnd(&ch, &key):
+				k := uint16(ch)<<8 | uint16(key)
+				q := open[k]
+				if len(q) == 0 {
+					continue // NoteOff without a NoteOn
+				}
+				p := q[0]
+				open[k] = q[1:]
+				spans = append(spans, span{p.tick, abs, p.key, p.vel})
 			}
 		}
 	}
+	// Hanging notes end at end-of-track. Map keys are iterated in sorted
+	// order so the note order — and with it the seeded layout downstream —
+	// stays deterministic.
+	keys := make([]int, 0, len(open))
+	for k := range open {
+		keys = append(keys, int(k))
+	}
+	sort.Ints(keys)
+	for _, k := range keys {
+		for _, p := range open[uint16(k)] {
+			spans = append(spans, span{p.tick, maxTick, p.key, p.vel})
+		}
+	}
 
-	return notes, at(maxTicks), nil
+	// Minimum note duration: shorter than half a beat sustains for half a
+	// beat (spec §3). The clamped end may lie past end-of-track.
+	minTicks := int64(minNoteBeats * float64(tpqn))
+	maxEnd := maxTick
+	for i := range spans {
+		if spans[i].end-spans[i].start < minTicks {
+			spans[i].end = spans[i].start + minTicks
+		}
+		if spans[i].end > maxEnd {
+			maxEnd = spans[i].end
+		}
+	}
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
+
+	tl := &Timeline{
+		Duration: time.Duration(f.TimeAt(maxTick)) * time.Microsecond,
+		smf:      f,
+		tpqn:     tpqn,
+		// BeatsAt is queried up to the last fade-out, at (maxEnd+fadeBeats).
+		searchHi: maxEnd + int64(fadeBeats*float64(tpqn)),
+	}
+	for _, s := range spans {
+		tl.Notes = append(tl.Notes, Note{
+			Start:     time.Duration(f.TimeAt(s.start)) * time.Microsecond,
+			End:       time.Duration(f.TimeAt(s.end)) * time.Microsecond,
+			Fade:      time.Duration(f.TimeAt(s.end+int64(fadeBeats*float64(tpqn)))-f.TimeAt(s.end)) * time.Microsecond,
+			StartBeat: float64(s.start) / float64(tpqn),
+			EndBeat:   float64(s.end) / float64(tpqn),
+			Key:       s.key,
+			Vel:       s.vel,
+		})
+	}
+	return tl, nil
+}
+
+// BeatsAt inverts the tempo map: the number of beats (ticks/TPQN) elapsed at
+// wall-clock time d since the start of the file. Times past the last event
+// extrapolate at the final tempo.
+func (t *Timeline) BeatsAt(d time.Duration) float64 {
+	if d <= 0 {
+		return 0
+	}
+	us := d.Microseconds()
+	tick := sort.Search(int(t.searchHi)+1, func(tick int) bool {
+		return t.smf.TimeAt(int64(tick)) >= us
+	})
+	return float64(tick) / float64(t.tpqn)
 }

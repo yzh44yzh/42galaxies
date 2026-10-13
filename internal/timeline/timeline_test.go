@@ -11,135 +11,259 @@ import (
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
-func duration(t *testing.T, data []byte) time.Duration {
+func read(t *testing.T, data []byte) *timeline.Timeline {
 	t.Helper()
-	d, err := timeline.TrackDuration(bytes.NewReader(data))
+	tl, err := timeline.Read(bytes.NewReader(data))
 	if err != nil {
-		t.Fatalf("TrackDuration: unexpected error: %v", err)
+		t.Fatalf("Read: unexpected error: %v", err)
 	}
-	return d
+	return tl
 }
 
-// Notes collects every NoteOn with velocity > 0, with wall-clock start times
-// from the tempo map, plus the track duration (spec §3).
-func TestNotes_CollectsNoteOns(t *testing.T) {
+// Notes are collected with their full lifecycle span: NoteOn/NoteOff matched
+// per key (a velocity-0 NoteOn is a NoteOff), hanging notes end at
+// end-of-track, wall-clock times come from the tempo map (spec §3, §5).
+// 120 BPM (500000 µs/quarter), TPQN 480: one beat = 0.5 s.
+func TestRead_CollectsNotes(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(
-		miditest.E(0, miditest.Tempo(500000)), // 120 BPM: 0.5 s per beat
+		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(240, miditest.NoteOn(64, 90)),
-		miditest.E(240, miditest.NoteOff(60)),
-		miditest.E(0, miditest.NoteOn(64, 0)), // velocity 0 = NoteOff: no note
-		miditest.E(480, miditest.NoteOn(67, 127)),
+		miditest.E(240, miditest.NoteOff(60)),   // note 60: ticks 0→480
+		miditest.E(0, miditest.NoteOn(64, 0)),    // velocity 0 = NoteOff: note 64 ends at 480
+		miditest.E(480, miditest.NoteOn(67, 127)), // hanging at end-of-track (960): clamped to half a beat
 		miditest.E(0, miditest.EOT),
 	))
-	notes, dur, err := timeline.Notes(bytes.NewReader(f))
-	if err != nil {
-		t.Fatalf("Notes: unexpected error: %v", err)
-	}
+	tl := read(t, f)
 	want := []timeline.Note{
-		{Start: 0, Key: 60, Vel: 100},
-		{Start: 250 * time.Millisecond, Key: 64, Vel: 90},
-		{Start: time.Second, Key: 67, Vel: 127},
+		{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1, Key: 60, Vel: 100},
+		{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1, Key: 64, Vel: 90},
+		{Start: time.Second, End: 1250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 2, EndBeat: 2.5, Key: 67, Vel: 127},
 	}
-	if len(notes) != len(want) {
-		t.Fatalf("Notes = %v, want %v", notes, want)
+	if len(tl.Notes) != len(want) {
+		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
-	for i, n := range notes {
+	for i, n := range tl.Notes {
 		if n != want[i] {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
 		}
 	}
-	if dur != time.Second {
-		t.Errorf("Notes duration = %v, want %v", dur, time.Second)
+	if tl.Duration != time.Second {
+		t.Errorf("Duration = %v, want %v", tl.Duration, time.Second)
 	}
 }
 
-// A mid-song tempo change must be honored in note start times: 120 BPM for
-// ticks 0→480 (0.5 s), then 60 BPM — the note at tick 960 starts at 1.5 s.
-func TestNotes_HonorsTempoMapChanges(t *testing.T) {
+// A note shorter than half a beat (TPQN/2 = 240 ticks) is treated as
+// sustaining for half a beat; a note of exactly half a beat is not clamped
+// (spec §3). The fade runs from the clamped end.
+func TestRead_MinNoteDuration(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(
-		miditest.E(0, miditest.Tempo(500000)), // 120 BPM
+		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
-		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM
-		miditest.E(0, miditest.NoteOn(64, 100)),
-		miditest.E(480, miditest.NoteOn(67, 100)),
+		miditest.E(100, miditest.NoteOff(60)), // 100 ticks < 240: clamped to 240
+		miditest.E(140, miditest.NoteOn(64, 100)),
+		miditest.E(240, miditest.NoteOff(64)), // 240 ticks = half a beat: not clamped
 		miditest.E(0, miditest.EOT),
 	))
-	notes, _, err := timeline.Notes(bytes.NewReader(f))
-	if err != nil {
-		t.Fatalf("Notes: unexpected error: %v", err)
+	tl := read(t, f)
+	want := []timeline.Note{
+		{Start: 0, End: 250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5, Key: 60, Vel: 100},
+		{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1, Key: 64, Vel: 100},
 	}
-	wantStarts := []time.Duration{0, 500 * time.Millisecond, 1500 * time.Millisecond}
-	if len(notes) != len(wantStarts) {
-		t.Fatalf("Notes = %v, want %d notes", notes, len(wantStarts))
+	if len(tl.Notes) != len(want) {
+		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
-	for i, n := range notes {
-		if n.Start != wantStarts[i] {
-			t.Errorf("notes[%d].Start = %v, want %v", i, n.Start, wantStarts[i])
+	for i, n := range tl.Notes {
+		if n != want[i] {
+			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
 		}
 	}
 }
 
-// A mid-song tempo change must be honored: 120 BPM for ticks 0→480
-// (0.5 s), then 60 BPM for ticks 480→960 (1.0 s) — 1.5 s total. A
-// constant-tempo assumption would give 1.0 s.
-func TestTrackDuration_HonorsTempoMapChanges(t *testing.T) {
+// A hanging note (no NoteOff by end of track) ends at end-of-track; the
+// minimum-duration clamp still applies on top (spec §3).
+func TestRead_HangingNote(t *testing.T) {
+	f := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(100, miditest.EOT), // end-of-track at 100 < half a beat: clamped to 240
+	))
+	tl := read(t, f)
+	want := timeline.Note{Start: 0, End: 250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5, Key: 60, Vel: 100}
+	if len(tl.Notes) != 1 {
+		t.Fatalf("Read notes = %v, want the single hanging note", tl.Notes)
+	}
+	if tl.Notes[0] != want {
+		t.Errorf("note = %+v, want %+v", tl.Notes[0], want)
+	}
+}
+
+// A NoteOff with no matching NoteOn is ignored.
+func TestRead_OrphanNoteOffIgnored(t *testing.T) {
+	f := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	if tl := read(t, f); len(tl.Notes) != 0 {
+		t.Errorf("Read notes = %v, want none (orphan NoteOff)", tl.Notes)
+	}
+}
+
+// Notes come out sorted by start tick even when tracks interleave (format 1:
+// track 2's note precedes track 1's), so downstream RNG draws are
+// deterministic.
+func TestRead_NotesSortedByStart(t *testing.T) {
+	f := miditest.SMF(1, 480,
+		miditest.Track(
+			miditest.E(0, miditest.Tempo(500000)),
+			miditest.E(480, miditest.NoteOn(64, 90)),
+			miditest.E(480, miditest.NoteOff(64)),
+			miditest.E(0, miditest.EOT),
+		),
+		miditest.Track(
+			miditest.E(0, miditest.NoteOn(60, 100)),
+			miditest.E(960, miditest.NoteOff(60)),
+			miditest.E(0, miditest.EOT),
+		),
+	)
+	tl := read(t, f)
+	if len(tl.Notes) != 2 {
+		t.Fatalf("Read notes = %v, want 2", tl.Notes)
+	}
+	if tl.Notes[0].Key != 60 || tl.Notes[1].Key != 64 {
+		t.Errorf("notes = [%+v %+v], want key 60 (tick 0) before key 64 (tick 480)", tl.Notes[0], tl.Notes[1])
+	}
+}
+
+// A mid-song tempo change is honored in note times: 120 BPM up to tick 960
+// (1.0 s), then 60 BPM. Fade length is one beat at the tempo current at
+// NoteOff: the two notes below have the same tick length (480) but different
+// fade durations — 0.5 s for the one ending at 120 BPM, 1.0 s at 60 BPM
+// (spec §5).
+func TestRead_FadeFollowsNoteOffTempo(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)), // 120 BPM
 		miditest.E(0, miditest.NoteOn(60, 100)),
-		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM mid-note
 		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM from tick 960
+		miditest.E(0, miditest.NoteOn(62, 100)),
+		miditest.E(480, miditest.NoteOff(62)),
 		miditest.E(0, miditest.EOT),
 	))
-	want := 1500 * time.Millisecond
-	if got := duration(t, f); got != want {
-		t.Errorf("TrackDuration = %v, want %v", got, want)
+	tl := read(t, f)
+	want := []timeline.Note{
+		{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1, Key: 60, Vel: 100},
+		{Start: time.Second, End: 2 * time.Second, Fade: time.Second, StartBeat: 2, EndBeat: 3, Key: 62, Vel: 100},
+	}
+	if len(tl.Notes) != len(want) {
+		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
+	}
+	for i, n := range tl.Notes {
+		if n != want[i] {
+			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
+		}
+	}
+	if tl.Duration != 2*time.Second {
+		t.Errorf("Duration = %v, want %v", tl.Duration, 2*time.Second)
+	}
+}
+
+// BeatsAt inverts the tempo map: wall-clock time → song beats (ticks/TPQN).
+// Same fixture shape as the fade test: 120 BPM to tick 960, then 60 BPM, so
+// beats accumulate at 2/s then 1/s. Queries run past the last event (the
+// fade tail needs that).
+func TestBeatsAt(t *testing.T) {
+	f := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(480, miditest.Tempo(1000000)),
+		miditest.E(0, miditest.NoteOn(62, 100)),
+		miditest.E(480, miditest.NoteOff(62)),
+		miditest.E(0, miditest.EOT),
+	))
+	tl := read(t, f)
+	for _, tc := range []struct {
+		d    time.Duration
+		want float64
+	}{
+		{-time.Second, 0},
+		{0, 0},
+		{250 * time.Millisecond, 0.5},
+		{500 * time.Millisecond, 1},
+		{time.Second, 2},
+		{1500 * time.Millisecond, 2.5},
+		{2 * time.Second, 3},
+		{3 * time.Second, 4}, // past the last event: final tempo extrapolates
+	} {
+		if got := tl.BeatsAt(tc.d); got != tc.want {
+			t.Errorf("BeatsAt(%v) = %v, want %v", tc.d, got, tc.want)
+		}
 	}
 }
 
 // SMPTE-timebase files are a PoC limitation: they must be rejected with a
 // clear error (division 0xE728 = SMPTE 25 fps, 40 subframes).
-func TestTrackDuration_RejectsSMPTE(t *testing.T) {
+func TestRead_RejectsSMPTE(t *testing.T) {
 	f := miditest.SMF(1, 0xE728, miditest.Track(
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(80, miditest.NoteOff(60)),
 		miditest.E(0, miditest.EOT),
 	))
-	_, err := timeline.TrackDuration(bytes.NewReader(f))
+	_, err := timeline.Read(bytes.NewReader(f))
 	if !errors.Is(err, timeline.ErrSMPTE) {
-		t.Errorf("TrackDuration error = %v, want ErrSMPTE", err)
+		t.Errorf("Read error = %v, want ErrSMPTE", err)
 	}
 }
 
 // The repo's test fixture: 90 BPM (666667 µs/quarter), TPQN 480, last event
 // at tick 46560 = 97 quarter notes → exactly 97×666667 µs. (Verified against
-// an independent parse of the file.)
-func TestTrackDuration_PanteraRosaSample(t *testing.T) {
+// an independent parse of the file.) Every note gets a lifecycle span: end
+// after start by at least half a beat, fade of one 90-BPM beat.
+func TestRead_PanteraRosaSample(t *testing.T) {
 	f, err := os.Open("../../samples/pantera_rosa.mid")
 	if err != nil {
 		t.Fatalf("open fixture: %v", err)
 	}
 	defer f.Close()
-	d, err := timeline.TrackDuration(f)
+	tl, err := timeline.Read(f)
 	if err != nil {
-		t.Fatalf("TrackDuration: unexpected error: %v", err)
+		t.Fatalf("Read: unexpected error: %v", err)
 	}
-	want := 64666699 * time.Microsecond
-	if d != want {
-		t.Errorf("TrackDuration = %v, want %v", d, want)
+	if want := 64666699 * time.Microsecond; tl.Duration != want {
+		t.Errorf("Duration = %v, want %v", tl.Duration, want)
+	}
+	if len(tl.Notes) == 0 {
+		t.Fatal("Read found no notes in pantera_rosa.mid")
+	}
+	for i, n := range tl.Notes {
+		if n.End < n.Start+333333*time.Microsecond {
+			t.Errorf("notes[%d] span %v..%v: shorter than half a 90-BPM beat", i, n.Start, n.End)
+		}
+		if n.Fade < 666660*time.Microsecond || n.Fade > 666674*time.Microsecond {
+			t.Errorf("notes[%d].Fade = %v, want one 90-BPM beat (~666667 µs)", i, n.Fade)
+		}
+		if i > 0 && n.Start < tl.Notes[i-1].Start {
+			t.Errorf("notes[%d].Start = %v < previous %v: not sorted", i, n.Start, tl.Notes[i-1].Start)
+		}
 	}
 }
 
 // A constant-tempo file: 120 BPM (500000 µs/quarter), TPQN 480, a note
-// spanning ticks 0→960 (2 beats) must last exactly 1 second.
-func TestTrackDuration_ConstantTempo(t *testing.T) {
+// spanning ticks 0→960 (2 beats) ends exactly 1 second in.
+func TestRead_ConstantTempo(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(960, miditest.NoteOff(60)),
 		miditest.E(0, miditest.EOT),
 	))
-	if got := duration(t, f); got != time.Second {
-		t.Errorf("TrackDuration = %v, want %v", got, time.Second)
+	tl := read(t, f)
+	if tl.Duration != time.Second {
+		t.Errorf("Duration = %v, want %v", tl.Duration, time.Second)
+	}
+	if len(tl.Notes) != 1 || tl.Notes[0].End != time.Second || tl.Notes[0].EndBeat != 2 {
+		t.Errorf("notes = %+v, want one note ending at 1s / 2 beats", tl.Notes)
 	}
 }
