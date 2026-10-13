@@ -23,5 +23,8 @@ Snapping note-event timestamps to 60fps frame boundaries, giving at most ±8.3ms
 **Lead-in**:
 A fixed span of video time before the first note event.
 
+**Hanging note**:
+A note with no `NoteOff` before the end of the track. Its `NoteOff` is taken at end-of-track: it sustains and grows like any long note, then fades. (`NoteOn` with velocity 0 is not a hanging note — it *is* a `NoteOff`, handled at the parsing layer.)
+
 **Fade**:
 The transparency ramp a circle undergoes after `NoteOff`: from opaque to fully transparent over exactly one beat at the tempo current at `NoteOff`.
