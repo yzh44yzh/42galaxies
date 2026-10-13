@@ -95,6 +95,33 @@ func TestPlace(t *testing.T) {
 	}
 }
 
+// Place carries the note's lifecycle onto the circle, shifted onto the video
+// timeline by the lead-in: birth and NoteOff times, fade length, and the
+// beat-domain growth span (spec §5).
+func TestPlace_LifecycleFields(t *testing.T) {
+	notes := []timeline.Note{{
+		Start: 500 * time.Millisecond, End: 1500 * time.Millisecond, Fade: 500 * time.Millisecond,
+		StartBeat: 1, EndBeat: 3, Key: 60, Vel: 64,
+	}}
+	got := circles.Place(notes, 1, 500*time.Millisecond)
+	if len(got) != 1 {
+		t.Fatalf("Place returned %d circles, want 1", len(got))
+	}
+	c := got[0]
+	if c.At != time.Second {
+		t.Errorf("At = %v, want 1s (lead-in + start)", c.At)
+	}
+	if c.End != 2*time.Second {
+		t.Errorf("End = %v, want 2s (lead-in + note end)", c.End)
+	}
+	if c.Fade != 500*time.Millisecond {
+		t.Errorf("Fade = %v, want 500ms", c.Fade)
+	}
+	if c.StartBeat != 1 || c.EndBeat != 3 {
+		t.Errorf("beats = %v..%v, want 1..3 (growth domain is song beats, no lead-in)", c.StartBeat, c.EndBeat)
+	}
+}
+
 // Same seed → identical layout; different seed → different layout (spec §6).
 func TestPlace_SeededReproducibility(t *testing.T) {
 	notes := make([]timeline.Note, 16)

@@ -29,14 +29,23 @@ func FrameCount(d time.Duration) int {
 	return int(math.Round(d.Seconds() * FPS))
 }
 
-// Circle is one circle in the scene, visible from its birth time At to the
-// end of the video (growth and fade are a later slice). At is frame-quantized
+// Circle is one circle in the scene with its full lifecycle (spec §5): born
+// at At with target radius R, growing while sustained, freezing at End, then
+// fading over Fade and removed when fully transparent. At is frame-quantized
 // at render time: the circle first appears on the frame nearest to At.
 type Circle struct {
 	X, Y float64    // center, pixels
-	R    float64    // radius, pixels
+	R    float64    // target radius (radius at birth), pixels
 	C    color.RGBA // fill color, opaque
 	At   time.Duration
+	// End is the NoteOff time: growth freezes and the fade starts. Fade is
+	// the alpha 1→0 span after End; Fade ≤ 0 removes the circle right after
+	// End. Both are on the video timeline (lead-in included).
+	End, Fade time.Duration
+	// StartBeat/EndBeat are the song beats (ticks/TPQN) at NoteOn/NoteOff:
+	// the growth domain. Growth at time t follows the beats elapsed since
+	// StartBeat, clamped to EndBeat (spec §5).
+	StartBeat, EndBeat float64
 }
 
 // Scene is a set of circles over a solid background, drawn frame by frame
