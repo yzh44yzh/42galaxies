@@ -346,6 +346,136 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 	}
 }
 
+// diffPixels counts the pixels whose channels differ by more than tol
+// between two same-size frames.
+func diffPixels(a, b image.Image, tol int) int {
+	n := 0
+	bounds := a.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			ar, ag, ab, _ := a.At(x, y).RGBA()
+			br, bg, bb, _ := b.At(x, y).RGBA()
+			if !close(int(ar>>8), int(br>>8), tol) ||
+				!close(int(ag>>8), int(bg>>8), tol) ||
+				!close(int(ab>>8), int(bb>>8), tol) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// The --seed flag drives circle placement: the same fixture rendered with
+// two different seeds puts the circles in different places, so the rendered
+// frames differ over whole circle areas (acceptance: "--seed changes circle
+// placement"). Both renders still show both circles — only the layout moves.
+func TestEndToEnd_SeedChangesPlacement(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 127)),
+		miditest.E(480, miditest.NoteOn(66, 127)),
+		miditest.E(0, miditest.NoteOff(60)),
+		miditest.E(480, miditest.NoteOff(66)),
+		miditest.E(0, miditest.EOT),
+	))
+	outA := renderFixture(t, dir, "seed1", data, "--seed", "1")
+	outB := renderFixture(t, dir, "seed42", data, "--seed", "42")
+
+	// The two layouts must actually differ, else the frame comparison below
+	// proves nothing.
+	a, b := place(t, data, 1), place(t, data, 42)
+	moved := false
+	for i := range a {
+		if math.Hypot(a[i].X-b[i].X, a[i].Y-b[i].Y) > a[i].R {
+			moved = true
+		}
+	}
+	if !moved {
+		t.Fatal("fixture broken: seeds 1 and 42 place circles at nearly the same spots")
+	}
+
+	// Frame 60: both circles born and fully opaque in both renders.
+	frameA, frameB := decodeFrame(t, outA, 60), decodeFrame(t, outB, 60)
+	if n := diffPixels(frameA, frameB, 32); n < 20000 {
+		t.Errorf("frames from different seeds differ in only %d px, want circle-scale movement (≥20000)", n)
+	}
+	for _, img := range []image.Image{frameA, frameB} {
+		if countColor(img, circles.PitchClassColor(0), 16) == 0 {
+			t.Error("render contains no circle-color pixels — circles are not being drawn")
+		}
+	}
+}
+
+// --background white flips only the background fill: the white render shows
+// the same circle at the same position with the same color as the default
+// black render, over a white field (acceptance: "white-background video with
+// identical circle geometry").
+func TestEndToEnd_WhiteBackground(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	black := renderFixture(t, dir, "bgblack", data)
+	white := renderFixture(t, dir, "bgwhite", data, "--background", "white")
+
+	cs := place(t, data, 1)
+	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
+	want := circles.PitchClassColor(60 % 12)
+	blackFrame, whiteFrame := decodeFrame(t, black, 30), decodeFrame(t, white, 30)
+
+	// Identical circle geometry: the pitch-class color fills the same center
+	// pixel in both renders.
+	if !nearColor(blackFrame, cx, cy, want, 16) || !nearColor(whiteFrame, cx, cy, want, 16) {
+		t.Errorf("circle center (%d,%d) is not the pitch-class color %v in both renders", cx, cy, want)
+	}
+	// Corners are outside the birth circle (fully in-frame at birth, spec §6):
+	// they carry only the background fill.
+	for _, p := range []image.Point{{10, 10}, {2549, 10}, {10, 1429}, {2549, 1429}} {
+		if !nearColor(whiteFrame, p.X, p.Y, color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}, 16) {
+			t.Errorf("white render: corner (%d,%d) is not white", p.X, p.Y)
+		}
+		if !nearColor(blackFrame, p.X, p.Y, color.RGBA{0, 0, 0, 0xFF}, 16) {
+			t.Errorf("black render: corner (%d,%d) is not black", p.X, p.Y)
+		}
+	}
+	// Nearly all of the white render's 2560×1440 frame is background.
+	if n := countColor(whiteFrame, color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}, 16); n < 3000000 {
+		t.Errorf("white render has only %d near-white px, want most of the 2560×1440 frame", n)
+	}
+}
+
+// --lead-in 0 drops the pre-roll: the first note is born at frame 0 and the
+// video is exactly the note's span plus its fade (acceptance: "first note at
+// frame 0"). Circle positions don't depend on the lead-in.
+func TestEndToEnd_LeadInZero(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	out := renderFixture(t, dir, "noleadin", data, "--lead-in", "0")
+
+	// No lead-in: video = note end 0.5s + one-beat fade 0.5s = 60 frames.
+	if got := frameCount(t, out); got != 60 {
+		t.Errorf("video = %d frames, want 60 (no lead-in: note end 0.5s + 0.5s fade)", got)
+	}
+	cs := place(t, data, 1)
+	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
+	want := circles.PitchClassColor(60 % 12)
+	if !nearColor(decodeFrame(t, out, 0), cx, cy, want, 16) {
+		t.Errorf("frame 0: the first note's circle is not at (%d,%d) in color %v — want birth at frame 0", cx, cy, want)
+	}
+}
+
 // Two overlapping circles composite source-over with the later-born on top
 // (acceptance: "visible in a two-note overlapping fixture"). Seed 2 places
 // the two 240px circles with centers 279px apart — a deep full-coverage lens.
