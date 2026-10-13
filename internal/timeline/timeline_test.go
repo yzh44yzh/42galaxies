@@ -98,6 +98,39 @@ func TestRead_HangingNote(t *testing.T) {
 	}
 }
 
+// A hanging note ends at its OWN track's end-of-track, not at the last
+// event of the file (spec §3): in a format-1 file the tracks have different
+// lengths, and a note still open when its track ends sustains only to that
+// track's end.
+func TestRead_HangingNoteEndsAtOwnTrackEnd(t *testing.T) {
+	f := miditest.SMF(1, 480,
+		miditest.Track(
+			miditest.E(0, miditest.Tempo(500000)),
+			miditest.E(0, miditest.NoteOn(60, 100)),
+			miditest.E(480, miditest.EOT), // short track ends at tick 480
+		),
+		miditest.Track(
+			miditest.E(0, miditest.NoteOn(64, 100)),
+			miditest.E(1920, miditest.NoteOff(64)),
+			miditest.E(0, miditest.EOT), // last event of the file: tick 1920
+		),
+	)
+	tl := read(t, f)
+	want := []timeline.Note{
+		// hanging: ends at its track's end (tick 480 = 0.5s), not at 1920 (2s)
+		{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1, Key: 60, Vel: 100},
+		{Start: 0, End: 2 * time.Second, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 4, Key: 64, Vel: 100},
+	}
+	if len(tl.Notes) != len(want) {
+		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
+	}
+	for i, n := range tl.Notes {
+		if n != want[i] {
+			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
+		}
+	}
+}
+
 // A NoteOff with no matching NoteOn is ignored.
 func TestRead_OrphanNoteOffIgnored(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(

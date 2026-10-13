@@ -52,8 +52,9 @@ type Timeline struct {
 // Read parses a Standard MIDI File: every note (all tracks and channels
 // merged), the track duration, and the tempo map. NoteOffs are matched to
 // NoteOns per channel and key, first-open first-closed; hanging notes (no
-// NoteOff by end of track) end at end-of-track; notes shorter than half a
-// beat are treated as sustaining for half a beat (spec §3).
+// NoteOff by end of track) end at their own track's end-of-track; notes
+// shorter than half a beat are treated as sustaining for half a beat
+// (spec §3).
 func Read(r io.Reader) (*Timeline, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
@@ -83,11 +84,11 @@ func Read(r io.Reader) (*Timeline, error) {
 		start, end int64 // absolute ticks
 		key, vel   uint8
 	}
-	open := map[uint16][]pending{} // channel<<8 | key → unmatched NoteOns
 	var spans []span
 	var maxTick int64
 	for _, tr := range f.Tracks {
 		var abs int64
+		open := map[uint16][]pending{} // channel<<8 | key → unmatched NoteOns in this track
 		for _, e := range tr {
 			abs += int64(e.Delta)
 			if abs > maxTick {
@@ -110,18 +111,18 @@ func Read(r io.Reader) (*Timeline, error) {
 				spans = append(spans, span{p.tick, abs, p.key, p.vel})
 			}
 		}
-	}
-	// Hanging notes end at end-of-track. Map keys are iterated in sorted
-	// order so the note order — and with it the seeded layout downstream —
-	// stays deterministic.
-	keys := make([]int, 0, len(open))
-	for k := range open {
-		keys = append(keys, int(k))
-	}
-	sort.Ints(keys)
-	for _, k := range keys {
-		for _, p := range open[uint16(k)] {
-			spans = append(spans, span{p.tick, maxTick, p.key, p.vel})
+		// Hanging notes end at their own track's end-of-track (spec §3).
+		// Map keys are iterated in sorted order so the note order — and
+		// with it the seeded layout downstream — stays deterministic.
+		keys := make([]int, 0, len(open))
+		for k := range open {
+			keys = append(keys, int(k))
+		}
+		sort.Ints(keys)
+		for _, k := range keys {
+			for _, p := range open[uint16(k)] {
+				spans = append(spans, span{p.tick, abs, p.key, p.vel})
+			}
 		}
 	}
 
