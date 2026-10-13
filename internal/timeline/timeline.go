@@ -42,9 +42,9 @@ type Note struct {
 type Timeline struct {
 	Notes []Note
 
-	smf      *smf.SMF
-	tpqn     int64
-	searchHi int64 // upper tick bound for BeatsAt's binary search
+	smf               *smf.SMF
+	tpqn              int64
+	beatsSearchHiTick int64 // upper tick bound for BeatsAt's binary search
 }
 
 // Read parses a Standard MIDI File: every note (all tracks and channels
@@ -73,6 +73,8 @@ func Read(r io.Reader) (*Timeline, error) {
 	if mt, ok := f.TimeFormat.(smf.MetricTicks); ok {
 		tpqn = int64(mt.Resolution())
 	}
+	// ticks converts song beats to ticks at the file's TPQN resolution.
+	ticks := func(beats float64) int64 { return int64(beats * float64(tpqn)) }
 
 	type pending struct {
 		tick     int64
@@ -82,11 +84,12 @@ func Read(r io.Reader) (*Timeline, error) {
 		start, end int64 // absolute ticks
 		key, vel   uint8
 	}
+	type noteKey struct{ ch, key uint8 }
 	var spans []span
 	var maxTick int64
 	for _, tr := range f.Tracks {
 		var abs int64
-		open := map[uint16][]pending{} // channel<<8 | key → unmatched NoteOns in this track
+		open := map[noteKey][]pending{} // unmatched NoteOns in this track
 		for _, e := range tr {
 			abs += int64(e.Delta)
 			if abs > maxTick {
@@ -96,10 +99,10 @@ func Read(r io.Reader) (*Timeline, error) {
 			msg := smf.Message(e.Message)
 			switch {
 			case msg.GetNoteStart(&ch, &key, &vel):
-				k := uint16(ch)<<8 | uint16(key)
+				k := noteKey{ch, key}
 				open[k] = append(open[k], pending{abs, key, vel})
 			case msg.GetNoteEnd(&ch, &key):
-				k := uint16(ch)<<8 | uint16(key)
+				k := noteKey{ch, key}
 				q := open[k]
 				if len(q) == 0 {
 					continue // NoteOff without a NoteOn
@@ -112,13 +115,18 @@ func Read(r io.Reader) (*Timeline, error) {
 		// Hanging notes end at their own track's end-of-track (spec §3).
 		// Map keys are iterated in sorted order so the note order — and
 		// with it the seeded layout downstream — stays deterministic.
-		keys := make([]int, 0, len(open))
+		keys := make([]noteKey, 0, len(open))
 		for k := range open {
-			keys = append(keys, int(k))
+			keys = append(keys, k)
 		}
-		sort.Ints(keys)
+		sort.Slice(keys, func(i, j int) bool {
+			if keys[i].ch != keys[j].ch {
+				return keys[i].ch < keys[j].ch
+			}
+			return keys[i].key < keys[j].key
+		})
 		for _, k := range keys {
-			for _, p := range open[uint16(k)] {
+			for _, p := range open[k] {
 				spans = append(spans, span{p.tick, abs, p.key, p.vel})
 			}
 		}
@@ -126,7 +134,7 @@ func Read(r io.Reader) (*Timeline, error) {
 
 	// Minimum note duration: shorter than half a beat sustains for half a
 	// beat (spec §3). The clamped end may lie past end-of-track.
-	minTicks := int64(minNoteBeats * float64(tpqn))
+	minTicks := ticks(minNoteBeats)
 	maxEnd := maxTick
 	for i := range spans {
 		if spans[i].end-spans[i].start < minTicks {
@@ -142,13 +150,13 @@ func Read(r io.Reader) (*Timeline, error) {
 		smf:  f,
 		tpqn: tpqn,
 		// BeatsAt is queried up to the last fade-out, at (maxEnd+fadeBeats).
-		searchHi: maxEnd + int64(fadeBeats*float64(tpqn)),
+		beatsSearchHiTick: maxEnd + ticks(fadeBeats),
 	}
 	for _, s := range spans {
 		tl.Notes = append(tl.Notes, Note{
 			Start:     time.Duration(f.TimeAt(s.start)) * time.Microsecond,
 			End:       time.Duration(f.TimeAt(s.end)) * time.Microsecond,
-			Fade:      time.Duration(f.TimeAt(s.end+int64(fadeBeats*float64(tpqn)))-f.TimeAt(s.end)) * time.Microsecond,
+			Fade:      time.Duration(f.TimeAt(s.end+ticks(fadeBeats))-f.TimeAt(s.end)) * time.Microsecond,
 			StartBeat: float64(s.start) / float64(tpqn),
 			EndBeat:   float64(s.end) / float64(tpqn),
 			Key:       s.key,
@@ -166,7 +174,7 @@ func (t *Timeline) BeatsAt(d time.Duration) float64 {
 		return 0
 	}
 	us := d.Microseconds()
-	tick := sort.Search(int(t.searchHi)+1, func(tick int) bool {
+	tick := sort.Search(int(t.beatsSearchHiTick)+1, func(tick int) bool {
 		return t.smf.TimeAt(int64(tick)) >= us
 	})
 	return float64(tick) / float64(t.tpqn)
