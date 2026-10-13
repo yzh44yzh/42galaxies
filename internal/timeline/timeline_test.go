@@ -20,6 +20,66 @@ func duration(t *testing.T, data []byte) time.Duration {
 	return d
 }
 
+// Notes collects every NoteOn with velocity > 0, with wall-clock start times
+// from the tempo map, plus the track duration (spec §3).
+func TestNotes_CollectsNoteOns(t *testing.T) {
+	f := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)), // 120 BPM: 0.5 s per beat
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(240, miditest.NoteOn(64, 90)),
+		miditest.E(240, miditest.NoteOff(60)),
+		miditest.E(0, miditest.NoteOn(64, 0)), // velocity 0 = NoteOff: no note
+		miditest.E(480, miditest.NoteOn(67, 127)),
+		miditest.E(0, miditest.EOT),
+	))
+	notes, dur, err := timeline.Notes(bytes.NewReader(f))
+	if err != nil {
+		t.Fatalf("Notes: unexpected error: %v", err)
+	}
+	want := []timeline.Note{
+		{Start: 0, Key: 60, Vel: 100},
+		{Start: 250 * time.Millisecond, Key: 64, Vel: 90},
+		{Start: time.Second, Key: 67, Vel: 127},
+	}
+	if len(notes) != len(want) {
+		t.Fatalf("Notes = %v, want %v", notes, want)
+	}
+	for i, n := range notes {
+		if n != want[i] {
+			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
+		}
+	}
+	if dur != time.Second {
+		t.Errorf("Notes duration = %v, want %v", dur, time.Second)
+	}
+}
+
+// A mid-song tempo change must be honored in note start times: 120 BPM for
+// ticks 0→480 (0.5 s), then 60 BPM — the note at tick 960 starts at 1.5 s.
+func TestNotes_HonorsTempoMapChanges(t *testing.T) {
+	f := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)), // 120 BPM
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM
+		miditest.E(0, miditest.NoteOn(64, 100)),
+		miditest.E(480, miditest.NoteOn(67, 100)),
+		miditest.E(0, miditest.EOT),
+	))
+	notes, _, err := timeline.Notes(bytes.NewReader(f))
+	if err != nil {
+		t.Fatalf("Notes: unexpected error: %v", err)
+	}
+	wantStarts := []time.Duration{0, 500 * time.Millisecond, 1500 * time.Millisecond}
+	if len(notes) != len(wantStarts) {
+		t.Fatalf("Notes = %v, want %d notes", notes, len(wantStarts))
+	}
+	for i, n := range notes {
+		if n.Start != wantStarts[i] {
+			t.Errorf("notes[%d].Start = %v, want %v", i, n.Start, wantStarts[i])
+		}
+	}
+}
+
 // A mid-song tempo change must be honored: 120 BPM for ticks 0→480
 // (0.5 s), then 60 BPM for ticks 480→960 (1.0 s) — 1.5 s total. A
 // constant-tempo assumption would give 1.0 s.

@@ -1,6 +1,7 @@
 // 42galaxies renders a Standard MIDI File into a silent MP4 of animated
-// circles in sync with the music (docs/poc-spec.md). This slice proves the
-// thinnest complete path: MIDI in → valid silent video out.
+// circles in sync with the music (docs/poc-spec.md). This slice: every NoteOn
+// spawns a circle that appears at its frame-quantized time and persists to
+// the end of the video (growth and fade are a later slice).
 package main
 
 import (
@@ -11,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
@@ -29,7 +31,7 @@ func run(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("42galaxies", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output mp4 path (required)")
-	fs.Int64("seed", 1, "RNG seed for circle placement (used once circles land)")
+	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
@@ -77,11 +79,14 @@ func run(args []string, stderr io.Writer) error {
 		return fmt.Errorf("opening input: %w", err)
 	}
 	defer f.Close()
-	trackDur, err := timeline.TrackDuration(f)
+	notes, trackDur, err := timeline.Notes(f)
 	if err != nil {
 		return err
 	}
 
-	length := time.Duration(*leadIn*float64(time.Second)) + trackDur + tail
-	return render.Encode(*out, render.FrameCount(length), bg)
+	leadInDur := time.Duration(*leadIn * float64(time.Second))
+	cs := circles.Place(notes, *seed, leadInDur)
+	scene := render.NewScene(cs, bg)
+	length := leadInDur + trackDur + tail
+	return render.Encode(*out, render.FrameCount(length), scene)
 }
