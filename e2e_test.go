@@ -16,6 +16,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +54,22 @@ func decodeFrame(t *testing.T, mp4 string, n int) image.Image {
 	return img
 }
 
+// frameCount counts the video stream's frames with ffprobe.
+func frameCount(t *testing.T, mp4 string) int {
+	t.Helper()
+	out, err := exec.Command("ffprobe", "-v", "error", "-count_frames",
+		"-select_streams", "v:0", "-show_entries", "stream=nb_read_frames",
+		"-of", "csv=p=0", mp4).Output()
+	if err != nil {
+		t.Fatalf("ffprobe %s: %v", mp4, err)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("parsing ffprobe frame count %q: %v", out, err)
+	}
+	return n
+}
+
 func close(a, b, tol int) bool { return a > b-tol && a < b+tol }
 
 // nearColor reports whether the pixel at (x, y) is within tol per channel of
@@ -61,6 +79,19 @@ func nearColor(img image.Image, x, y int, want color.RGBA, tol int) bool {
 	return close(int(r>>8), int(want.R), tol) &&
 		close(int(g>>8), int(want.G), tol) &&
 		close(int(b>>8), int(want.B), tol)
+}
+
+// channel reads one color channel ('r', 'g', 'b') of the pixel at (x, y).
+func channel(img image.Image, x, y int, ch byte) int {
+	r, g, b, _ := img.At(x, y).RGBA()
+	switch ch {
+	case 'r':
+		return int(r >> 8)
+	case 'g':
+		return int(g >> 8)
+	default:
+		return int(b >> 8)
+	}
 }
 
 // countColor counts pixels within tol per channel of want.
@@ -75,6 +106,19 @@ func countColor(img image.Image, want color.RGBA, tol int) int {
 		}
 	}
 	return n
+}
+
+// hExtent measures a circle's drawn radius on decoded video: the largest
+// horizontal distance from the center to a pixel near the circle's color on
+// the center row.
+func hExtent(img image.Image, cx, cy int, want color.RGBA, tol int) int {
+	max := 0
+	for x := cx + 1; x < img.Bounds().Max.X; x++ {
+		if nearColor(img, x, cy, want, tol) {
+			max = x - cx
+		}
+	}
+	return max
 }
 
 // place runs the same note→circle mapping the CLI wiring uses, so tests can
@@ -103,26 +147,40 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 	return out
 }
 
-// A single NoteOn spawns one circle that appears at its frame-quantized
-// birth frame (note at song t=0 + 0.5s lead-in → frame 30), in the note's
-// pitch-class color, and persists to the end of the video (acceptance: "one
-// circle appearing at the correct frame, in the expected pitch-class color").
-func TestEndToEnd_SingleNote(t *testing.T) {
+func renderFixture(t *testing.T, dir, name string, data []byte, args ...string) string {
+	t.Helper()
+	mid := filepath.Join(dir, name+".mid")
+	if err := os.WriteFile(mid, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, name+".mp4")
+	if err := run(append([]string{mid, "-o", out}, args...), io.Discard); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	return out
+}
+
+// A single sustained note: appears at its frame-quantized birth frame, grows
+// while sustained (+25% of target radius per beat at 120 BPM: ~44px in 0.45s
+// at velocity 100), fades linearly over one beat after NoteOff, and the video
+// ends when the fade completes (acceptance: growth, fade, video length).
+//
+// Timeline (120 BPM, TPQN 480, note ticks 0→480): born t=0 → frame 30 with
+// the 0.5s lead-in; NoteOff t=0.5 → frame 60; fade 0.5s → gone at frame 90.
+// Video length = lead-in + fade end = 1.5s → exactly 90 frames.
+func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
-	mid := filepath.Join(dir, "one.mid")
 	data := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)), // 120 BPM: 0.5s per beat
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(480, miditest.NoteOff(60)),
 		miditest.E(0, miditest.EOT),
 	))
-	if err := os.WriteFile(mid, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(dir, "out.mp4")
-	if err := run([]string{mid, "-o", out}, io.Discard); err != nil {
-		t.Fatalf("run: %v", err)
+	out := renderFixture(t, dir, "one", data)
+
+	if got := frameCount(t, out); got != 90 {
+		t.Errorf("video = %d frames, want 90 (0.5s lead-in + note end at 0.5s + 0.5s fade)", got)
 	}
 
 	cs := place(t, data, 1)
@@ -138,8 +196,122 @@ func TestEndToEnd_SingleNote(t *testing.T) {
 	if !nearColor(decodeFrame(t, out, 30), cx, cy, want, 16) {
 		t.Errorf("frame 30 (birth): pixel (%d,%d) is not the pitch-class color %v", cx, cy, want)
 	}
-	if !nearColor(decodeFrame(t, out, 100), cx, cy, want, 16) {
-		t.Errorf("frame 100 (later): circle did not persist at (%d,%d)", cx, cy)
+
+	// Growth: the circle is visibly larger mid-sustain than at birth.
+	// Birth radius 193 (velocity 100); at frame 57 (t=0.95s, 0.9 beats
+	// sustained) the radius is 193·1.225 ≈ 237.
+	birth := hExtent(decodeFrame(t, out, 30), cx, cy, want, 48)
+	grown := hExtent(decodeFrame(t, out, 57), cx, cy, want, 48)
+	if grown-birth < 25 {
+		t.Errorf("no visible growth: extent %d at birth, %d mid-sustain, want a ≥25px increase", birth, grown)
+	}
+
+	// Fade: the center dims monotonically through the fade span.
+	r70 := channel(decodeFrame(t, out, 70), cx, cy, 'r') // alpha 2/3
+	r75 := channel(decodeFrame(t, out, 75), cx, cy, 'r') // alpha 1/2
+	r80 := channel(decodeFrame(t, out, 80), cx, cy, 'r') // alpha 1/3
+	if !(r70 > r75+20 && r75 > r80+20) {
+		t.Errorf("fade not monotonic: R at frames 70/75/80 = %d/%d/%d, want strictly decreasing", r70, r75, r80)
+	}
+	if r75 < 96 || r75 > 160 {
+		t.Errorf("frame 75 mid-fade: R = %d, want ≈128 (half of 255)", r75)
+	}
+
+	// The last frame of the video is nearly faded out (alpha 1/30).
+	last := decodeFrame(t, out, 89)
+	if channel(last, cx, cy, 'r') > 32 {
+		t.Errorf("last frame: R = %d, want nearly faded out (<32)", channel(last, cx, cy, 'r'))
+	}
+}
+
+// Same note length (480 ticks) but a tempo change between the two NoteOffs:
+// the fade is one beat at the tempo current at NoteOff, so the first note
+// fades in 0.5s (120 BPM) and the second in 1.0s (60 BPM) (acceptance: fade
+// tracks the tempo at NoteOff).
+//
+// Timeline: note A ticks 0→480 at 120 BPM (end t=0.5s, gone 1.0s+lead-in →
+// frame 90); tempo change to 60 BPM at tick 960; note B ticks 960→1440 (end
+// t=2.0s, gone 3.0s+lead-in → frame 210). Video = 3.5s → 210 frames.
+func TestEndToEnd_FadeFollowsNoteOffTempo(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)), // 120 BPM
+		miditest.E(0, miditest.NoteOn(60, 127)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM from tick 960
+		miditest.E(0, miditest.NoteOn(66, 127)),
+		miditest.E(480, miditest.NoteOff(66)),
+		miditest.E(0, miditest.EOT),
+	))
+	out := renderFixture(t, dir, "tempo", data)
+
+	if got := frameCount(t, out); got != 210 {
+		t.Errorf("video = %d frames, want 210 (0.5s lead-in + second fade ending 3.0s in)", got)
+	}
+
+	cs := place(t, data, 1)
+	if len(cs) != 2 {
+		t.Fatalf("Place returned %d circles, want 2", len(cs))
+	}
+	ax, ay := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
+	bx, by := int(math.Round(cs[1].X)), int(math.Round(cs[1].Y))
+
+	// Equal time after each NoteOff (0.75s = 1.5 beats of fade progress at
+	// 120 BPM, 0.75 beats at 60 BPM): A is long gone, B is still at alpha
+	// 0.25.
+	frameA := decodeFrame(t, out, 105) // t=1.75s = A end + 0.75s
+	if r := channel(frameA, ax, ay, 'r'); r > 32 {
+		t.Errorf("A end + 0.75s: R = %d at A's center, want faded away (<32); A's fade is 0.5s at 120 BPM", r)
+	}
+	frameB := decodeFrame(t, out, 195) // t=3.25s = B end + 0.75s
+	if g := channel(frameB, bx, by, 'g'); g < 40 || g > 96 {
+		t.Errorf("B end + 0.75s: G = %d at B's center, want ≈64 (alpha 0.25 of 255); B's fade is 1.0s at 60 BPM", g)
+	}
+	// Both mid-fade at the same offset: A at half its 0.5s fade is dimmer
+	// than B at the same offset into its 1.0s fade — the fade duration
+	// tracks the NoteOff tempo, not a fixed wall-clock span.
+	if aHalf, bQuarter := channel(decodeFrame(t, out, 75), ax, ay, 'r'), channel(frameB, bx, by, 'g'); aHalf <= bQuarter {
+		t.Errorf("A mid-fade R=%d should be below B at the same offset G=%d: A fades twice as fast", aHalf, bQuarter)
+	}
+}
+
+// A hanging note (no NoteOff in the file) ends at end-of-track, sustains and
+// fades like any note, and the video still ends at its fade-out (acceptance:
+// hanging-note fixture renders to completion).
+//
+// Timeline (120 BPM, NoteOn at tick 0, end-of-track at tick 480): NoteOff
+// taken at t=0.5s → frame 60 with lead-in; gone at frame 90. Video: 90
+// frames.
+func TestEndToEnd_HangingNote(t *testing.T) {
+	requireFFmpeg(t)
+	dir := t.TempDir()
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.EOT), // no NoteOff: ends at end-of-track
+	))
+	out := renderFixture(t, dir, "hanging", data)
+
+	if got := frameCount(t, out); got != 90 {
+		t.Errorf("video = %d frames, want 90 (hanging note ends at end-of-track t=0.5s, then fades 0.5s)", got)
+	}
+
+	cs := place(t, data, 1)
+	if len(cs) != 1 {
+		t.Fatalf("Place returned %d circles, want 1", len(cs))
+	}
+	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
+	want := circles.PitchClassColor(60 % 12)
+
+	if !nearColor(decodeFrame(t, out, 60), cx, cy, want, 16) {
+		t.Errorf("frame 60 (end-of-track): circle not at full color %v — hanging note should sustain to end-of-track", want)
+	}
+	if r := channel(decodeFrame(t, out, 75), cx, cy, 'r'); r < 96 || r > 160 {
+		t.Errorf("frame 75: R = %d, want ≈128 (mid-fade after end-of-track)", r)
+	}
+	if r := channel(decodeFrame(t, out, 89), cx, cy, 'r'); r > 32 {
+		t.Errorf("last frame: R = %d, want nearly faded out (<32)", r)
 	}
 }
 
@@ -149,7 +321,6 @@ func TestEndToEnd_SingleNote(t *testing.T) {
 func TestEndToEnd_DeterministicBytes(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
-	mid := filepath.Join(dir, "song.mid")
 	data := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
@@ -158,15 +329,9 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 		miditest.E(240, miditest.NoteOff(66)),
 		miditest.E(0, miditest.EOT),
 	))
-	if err := os.WriteFile(mid, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
 	var outs [][]byte
 	for i := range 2 {
-		out := filepath.Join(dir, fmt.Sprintf("out%d.mp4", i))
-		if err := run([]string{mid, "-o", out}, io.Discard); err != nil {
-			t.Fatalf("run %d: %v", i, err)
-		}
+		out := renderFixture(t, dir, fmt.Sprintf("det%d", i), data)
 		b, err := os.ReadFile(out)
 		if err != nil {
 			t.Fatal(err)
@@ -176,7 +341,7 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 	if !bytes.Equal(outs[0], outs[1]) {
 		t.Error("two runs with the same input and default seed produced different bytes")
 	}
-	if countColor(decodeFrame(t, filepath.Join(dir, "out0.mp4"), 60), circles.PitchClassColor(0), 16) == 0 {
+	if countColor(decodeFrame(t, filepath.Join(dir, "det0.mp4"), 60), circles.PitchClassColor(0), 16) == 0 {
 		t.Error("rendered video contains no circle-color pixels — circles are not being drawn")
 	}
 }
@@ -184,10 +349,11 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 // Two overlapping circles composite source-over with the later-born on top
 // (acceptance: "visible in a two-note overlapping fixture"). Seed 2 places
 // the two 240px circles with centers 279px apart — a deep full-coverage lens.
+// At frame 60 (t=1.0s) both are at full alpha: the second is just born, the
+// first is at its NoteOff instant (fade starts one frame later).
 func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
-	mid := filepath.Join(dir, "two.mid")
 	data := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 127)),   // red, born t=0
@@ -196,13 +362,7 @@ func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 		miditest.E(480, miditest.NoteOff(66)),
 		miditest.E(0, miditest.EOT),
 	))
-	if err := os.WriteFile(mid, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(dir, "out.mp4")
-	if err := run([]string{mid, "-o", out, "--seed", "2"}, io.Discard); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := renderFixture(t, dir, "two", data, "--seed", "2")
 
 	cs := place(t, data, 2)
 	if len(cs) != 2 {
@@ -219,7 +379,7 @@ func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 	ux, uy := (c1.X-c2.X)/d, (c1.Y-c2.Y)/d
 	ox, oy := int(math.Round(c1.X+ux*(c1.R-10))), int(math.Round(c1.Y+uy*(c1.R-10)))
 
-	img := decodeFrame(t, out, 100) // both born by frame 60
+	img := decodeFrame(t, out, 60) // both born and fully opaque
 	if !nearColor(img, mx, my, c2.C, 16) {
 		t.Errorf("overlap (%d,%d) = pixel not near later-born color %v", mx, my, c2.C)
 	}
@@ -233,7 +393,6 @@ func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 func TestEndToEnd_Chord(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
-	mid := filepath.Join(dir, "chord.mid")
 	data := miditest.SMF(1, 480, miditest.Track(
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)), // pc 0: red
@@ -244,13 +403,7 @@ func TestEndToEnd_Chord(t *testing.T) {
 		miditest.E(0, miditest.NoteOff(67)),
 		miditest.E(0, miditest.EOT),
 	))
-	if err := os.WriteFile(mid, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out := filepath.Join(dir, "out.mp4")
-	if err := run([]string{mid, "-o", out}, io.Discard); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	out := renderFixture(t, dir, "chord", data)
 
 	img := decodeFrame(t, out, 30)
 	for _, pc := range []uint8{0, 4, 7} {

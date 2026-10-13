@@ -15,15 +15,33 @@ var (
 	cyan  = color.RGBA{38, 255, 255, 0xFF} // pitch class 6
 )
 
+// sustained is the lifecycle of a note that never ends within the test: the
+// circle neither freezes nor fades.
+const sustained = time.Hour
+
 func rgbaAt(img *image.RGBA, x, y int) color.RGBA {
 	i := img.PixOffset(x, y)
 	p := img.Pix
 	return color.RGBA{p[i], p[i+1], p[i+2], p[i+3]}
 }
 
+// extent measures the drawn radius of a circle: the largest horizontal
+// distance from its center to a non-background pixel on the center row. With
+// 1px-quantized stamps this equals the quantized radius (±1 for rim
+// anti-aliasing), whatever the circle's alpha.
+func extent(img *image.RGBA, cx, cy int, bg color.RGBA) int {
+	max := 0
+	for x := cx + 1; x < img.Bounds().Max.X; x++ {
+		if rgbaAt(img, x, cy) != bg {
+			max = x - cx
+		}
+	}
+	return max
+}
+
 // A circle appears exactly at its frame-quantized birth time: frame N shows
 // t = N/60 s, so a birth time rounds to the nearest frame (max error ±8.3
-// ms), and the circle persists to the end of the video (spec §4-5).
+// ms), and the circle persists while the note sustains (spec §4-5).
 func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 	for _, tc := range []struct {
 		at        time.Duration
@@ -36,8 +54,8 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 		{508 * time.Millisecond, 30}, // 30.48 rounds down
 		{512 * time.Millisecond, 31}, // 30.72 rounds up
 	} {
-		c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: tc.at}
-		s := render.NewScene([]render.Circle{c}, black)
+		c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: tc.at, End: sustained, Fade: time.Second}
+		s := render.NewScene([]render.Circle{c}, black, nil)
 
 		if tc.wantFrame > 0 {
 			if got := rgbaAt(s.Frame(tc.wantFrame-1), 500, 500); got != black {
@@ -49,7 +67,7 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 			t.Errorf("At=%v frame %d (birth): center = %v, want %v", tc.at, tc.wantFrame, got, red)
 		}
 		if got := rgbaAt(s.Frame(tc.wantFrame+600), 500, 500); got != red {
-			t.Errorf("At=%v frame %d (later): center = %v, want %v — circles persist to video end",
+			t.Errorf("At=%v frame %d (still sustained): center = %v, want %v — circles persist while the note sustains",
 				tc.at, tc.wantFrame+600, got, red)
 		}
 	}
@@ -59,10 +77,10 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 // order: the later-born circle covers the earlier one in the overlap, and the
 // scene sorts by birth time itself (spec §7).
 func TestScene_LaterBornOnTop(t *testing.T) {
-	first := render.Circle{X: 1000, Y: 720, R: 200, C: red, At: 0}
-	second := render.Circle{X: 1200, Y: 720, R: 200, C: cyan, At: time.Second}
+	first := render.Circle{X: 1000, Y: 720, R: 200, C: red, At: 0, End: sustained, Fade: time.Second}
+	second := render.Circle{X: 1200, Y: 720, R: 200, C: cyan, At: time.Second, End: sustained, Fade: time.Second}
 	// Passed in reverse birth order on purpose: the scene must sort.
-	s := render.NewScene([]render.Circle{second, first}, black)
+	s := render.NewScene([]render.Circle{second, first}, black, nil)
 
 	// (1100, 720) is 100 px from both centers — deep inside both circles.
 	if got := rgbaAt(s.Frame(0), 1100, 720); got != red {
@@ -81,8 +99,8 @@ func TestScene_LaterBornOnTop(t *testing.T) {
 // Circle stamps are antialiased analytically: full coverage inside the rim, a
 // ~1.5px linear coverage ramp at the rim, zero coverage outside (spec §8).
 func TestScene_AntialiasedRim(t *testing.T) {
-	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0}
-	img := render.NewScene([]render.Circle{c}, black).Frame(0)
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: sustained, Fade: time.Second}
+	img := render.NewScene([]render.Circle{c}, black, nil).Frame(0)
 
 	if got := rgbaAt(img, 500, 500); got != red {
 		t.Errorf("center = %v, want full-coverage %v", got, red)
@@ -103,8 +121,8 @@ func TestScene_AntialiasedRim(t *testing.T) {
 // (spec §8).
 func TestScene_RadiusQuantizedTo1px(t *testing.T) {
 	frame := func(r float64) *image.RGBA {
-		c := render.Circle{X: 500, Y: 500, R: r, C: red, At: 0}
-		return render.NewScene([]render.Circle{c}, black).Frame(0)
+		c := render.Circle{X: 500, Y: 500, R: r, C: red, At: 0, End: sustained, Fade: time.Second}
+		return render.NewScene([]render.Circle{c}, black, nil).Frame(0)
 	}
 	a, b, c := frame(100.2), frame(100.4), frame(104.6)
 	diff := 0
@@ -121,5 +139,99 @@ func TestScene_RadiusQuantizedTo1px(t *testing.T) {
 	}
 	if diff == 0 {
 		t.Error("r=100.2 and r=104.6 drew identically — want different masks (100px vs 105px)")
+	}
+}
+
+// A sustained circle grows +25% of its target radius per beat (spec §5). The
+// scene's beatsAt maps frame time to song beats; this fake runs at 120 BPM (2
+// beats/s). Growth freezes at NoteOff even while the fade runs.
+func TestScene_Growth(t *testing.T) {
+	beatsAt := func(d time.Duration) float64 { return 2 * d.Seconds() } // 120 BPM
+	c := render.Circle{
+		X: 1000, Y: 720, R: 100, C: red,
+		At: 0, End: time.Second, Fade: time.Second,
+		StartBeat: 0, EndBeat: 2, // NoteOff at beat 2 = t 1.0s at 120 BPM
+	}
+	s := render.NewScene([]render.Circle{c}, black, beatsAt)
+	for _, tc := range []struct {
+		frame int
+		want  int // extent ≈ radius: 100 → 125 → 150 → frozen at 150
+	}{
+		{0, 100},   // t=0, 0 beats
+		{30, 125},  // t=0.5s, 1 beat: +25%
+		{60, 150},  // t=1.0s, 2 beats: +50%, NoteOff
+		{90, 150},  // t=1.5s, mid-fade: growth frozen at NoteOff
+		{119, 150}, // t≈1.98s, nearly faded: still frozen
+	} {
+		img := s.Frame(tc.frame)
+		if got := extent(img, 1000, 720, black); got < tc.want-1 || got > tc.want+1 {
+			t.Errorf("frame %d: extent = %d, want %d±1", tc.frame, got, tc.want)
+		}
+	}
+}
+
+// Without a beatsAt the scene cannot map time to beats, so circles hold their
+// target radius while sustained (unit tests for static scenes rely on this).
+func TestScene_NilBeatsAtMeansNoGrowth(t *testing.T) {
+	c := render.Circle{X: 1000, Y: 720, R: 100, C: red, At: 0, End: sustained, Fade: time.Second, StartBeat: 1, EndBeat: 99}
+	s := render.NewScene([]render.Circle{c}, black, nil)
+	if got := extent(s.Frame(600), 1000, 720, black); got != 100 {
+		t.Errorf("extent = %d, want 100 (no growth without a tempo map)", got)
+	}
+}
+
+// After NoteOff the alpha ramps linearly 1 → 0 over the fade span; the circle
+// is removed at alpha 0 (spec §5). Fade 0.5s from t=1.0s: half-faded at
+// t=1.25s, gone at t=1.5s.
+func TestScene_Fade(t *testing.T) {
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: time.Second, Fade: 500 * time.Millisecond}
+	s := render.NewScene([]render.Circle{c}, black, nil)
+
+	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
+		t.Errorf("at NoteOff (t=1.0s): center = %v, want still opaque %v", got, red)
+	}
+	// Half-way through the fade the center blends half the circle color over
+	// the background: red {255,38,38} over black at alpha 0.5.
+	mid := rgbaAt(s.Frame(75), 500, 500)
+	want := color.RGBA{128, 19, 19, 0xFF}
+	for ch, d := range map[string][2]int{"R": {int(mid.R), int(want.R)}, "G": {int(mid.G), int(want.G)}, "B": {int(mid.B), int(want.B)}} {
+		if d[0] < d[1]-3 || d[0] > d[1]+3 {
+			t.Errorf("mid-fade (t=1.25s): center channel %s = %d, want %d±3 (linear alpha ramp)", ch, d[0], d[1])
+		}
+	}
+	late := rgbaAt(s.Frame(89), 500, 500) // t≈1.483s: alpha ≈ 1/30
+	if late == black || late.R >= mid.R {
+		t.Errorf("late fade (t≈1.483s): center = %v, want dimmer than mid-fade %v but not yet background", late, mid)
+	}
+	if got := rgbaAt(s.Frame(90), 500, 500); got != black {
+		t.Errorf("at fade end (t=1.5s): center = %v, want background %v — circle removed at alpha 0", got, black)
+	}
+}
+
+// A zero fade removes the circle right after its End (no fade span).
+func TestScene_ZeroFadeRemovedAfterEnd(t *testing.T) {
+	c := render.Circle{X: 500, Y: 500, R: 100, C: red, At: 0, End: time.Second, Fade: 0}
+	s := render.NewScene([]render.Circle{c}, black, nil)
+	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
+		t.Errorf("at End (t=1.0s): center = %v, want %v", got, red)
+	}
+	if got := rgbaAt(s.Frame(61), 500, 500); got != black {
+		t.Errorf("after End with zero fade: center = %v, want background %v", got, black)
+	}
+}
+
+// VideoEnd is the moment the last circle has fully faded: the video length
+// replaces the fixed tail (spec §4).
+func TestScene_VideoEnd(t *testing.T) {
+	cs := []render.Circle{
+		{At: 0, End: time.Second, Fade: 500 * time.Millisecond},  // gone 1.5s
+		{At: 0, End: 2 * time.Second, Fade: time.Second},         // gone 3.0s
+		{At: 3 * time.Second, End: 4 * time.Second, Fade: 250 * time.Millisecond}, // gone 4.25s
+	}
+	if got := render.NewScene(cs, black, nil).VideoEnd(); got != 4250*time.Millisecond {
+		t.Errorf("VideoEnd = %v, want 4.25s (max End+Fade)", got)
+	}
+	if got := render.NewScene(nil, black, nil).VideoEnd(); got != 0 {
+		t.Errorf("VideoEnd of empty scene = %v, want 0", got)
 	}
 }

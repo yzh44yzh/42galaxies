@@ -48,6 +48,10 @@ type Circle struct {
 	StartBeat, EndBeat float64
 }
 
+// growthPerBeat is how much of its target radius a sustained circle gains
+// per beat (spec §5). Tunable.
+const growthPerBeat = 0.25
+
 // Scene is a set of circles over a solid background, drawn frame by frame
 // (spec §7-8).
 type Scene struct {
@@ -55,16 +59,21 @@ type Scene struct {
 	birth   []int // birth frame per circle, parallel to circles
 	bg      color.RGBA
 	masks   map[int]*image.Alpha // radius quantized to 1px → stamp mask
+	beatsAt func(time.Duration) float64
 }
 
 // NewScene returns a Scene drawing circles over bg. Circles are stably
 // sorted by birth time, so later-born circles composite on top (painter's
-// order, spec §7).
-func NewScene(circles []Circle, bg color.RGBA) *Scene {
+// order, spec §7). beatsAt maps video time to song beats (the inverse tempo
+// map) and drives growth; nil means no growth (circles hold target radius).
+func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float64) *Scene {
 	cs := make([]Circle, len(circles))
 	copy(cs, circles)
 	sort.SliceStable(cs, func(i, j int) bool { return cs[i].At < cs[j].At })
-	s := &Scene{circles: cs, bg: bg, masks: map[int]*image.Alpha{}}
+	s := &Scene{circles: cs, bg: bg, masks: map[int]*image.Alpha{}, beatsAt: beatsAt}
+	if s.beatsAt == nil {
+		s.beatsAt = func(time.Duration) float64 { return 0 }
+	}
 	s.birth = make([]int, len(cs))
 	for i, c := range cs {
 		s.birth[i] = FrameCount(c.At)
@@ -72,25 +81,62 @@ func NewScene(circles []Circle, bg color.RGBA) *Scene {
 	return s
 }
 
-// Frame renders frame f: the background plus every circle born by f, in
+// VideoEnd is the moment the last circle has fully faded; the video ends
+// there, with no fixed tail (spec §4).
+func (s *Scene) VideoEnd() time.Duration {
+	var end time.Duration
+	for _, c := range s.circles {
+		if e := c.End + c.Fade; e > end {
+			end = e
+		}
+	}
+	return end
+}
+
+// Frame renders frame f: the background plus every circle alive at f, in
 // painter's order (spec §4, §7). Each call returns a fresh image.
 func (s *Scene) Frame(f int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, Width, Height))
 	draw.Draw(img, img.Bounds(), image.NewUniform(s.bg), image.Point{}, draw.Src)
+	t := time.Duration(f) * time.Second / FPS
+	beats := s.beatsAt(t)
 	for i, c := range s.circles {
 		if s.birth[i] > f {
 			break
 		}
-		s.stamp(img, c)
+		r, alpha := c.state(beats, t)
+		if alpha <= 0 {
+			continue // fully faded: removed (spec §5)
+		}
+		s.stamp(img, c, r, alpha)
 	}
 	return img
 }
 
+// state evaluates a circle's radius and alpha at a moment: growth of +25% of
+// target radius per sustained beat, frozen at NoteOff, then a linear alpha
+// ramp 1→0 over the fade span (spec §5). beats is the song time in beats.
+func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
+	b := min(max(beats, c.StartBeat), c.EndBeat)
+	radius = c.R * (1 + growthPerBeat*(b-c.StartBeat))
+	alpha = 1
+	if t > c.End {
+		if c.Fade <= 0 {
+			return radius, 0
+		}
+		alpha = 1 - float64(t-c.End)/float64(c.Fade)
+		if alpha < 0 {
+			alpha = 0
+		}
+	}
+	return radius, alpha
+}
+
 // stamp draws one circle onto dst via its cached mask: the mask carries the
-// antialiased coverage, the uniform source carries the color, so one mask
-// serves all colors (spec §8).
-func (s *Scene) stamp(dst *image.RGBA, c Circle) {
-	qr := int(math.Round(c.R))
+// antialiased coverage, the uniform source carries the color and the fade
+// alpha, so one mask serves all colors and fade levels (spec §8).
+func (s *Scene) stamp(dst *image.RGBA, c Circle, r, alpha float64) {
+	qr := int(math.Round(r))
 	if qr < 1 {
 		qr = 1
 	}
@@ -104,7 +150,11 @@ func (s *Scene) stamp(dst *image.RGBA, c Circle) {
 		return
 	}
 	mp := image.Pt(rect.Min.X-px, rect.Min.Y-py)
-	draw.DrawMask(dst, rect, image.NewUniform(c.C), image.Point{}, m, mp, draw.Over)
+	// The fade rides on the source color's alpha. NRGBA, not RGBA: RGBA is
+	// already-premultiplied, so an alpha < 0xFF there would draw at full
+	// strength; NRGBA premultiplies on conversion and blends correctly.
+	col := color.NRGBA{c.C.R, c.C.G, c.C.B, uint8(math.Round(alpha * 255))}
+	draw.DrawMask(dst, rect, image.NewUniform(col), image.Point{}, m, mp, draw.Over)
 }
 
 // mask returns the antialiased alpha stamp for a circle of radius qr pixels,

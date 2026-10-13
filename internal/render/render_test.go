@@ -14,8 +14,8 @@ func TestFrameCount(t *testing.T) {
 		d    time.Duration
 		want int
 	}{
-		{1500 * time.Millisecond, 90},       // lead-in + tail with an empty track
-		{66166699 * time.Microsecond, 3970}, // the pantera_rosa.mid render length
+		{1500 * time.Millisecond, 90},       // 1.5 s
+		{66166699 * time.Microsecond, 3970}, // 66.166699 s rounds to 3970
 	} {
 		if got := render.FrameCount(tc.d); got != tc.want {
 			t.Errorf("FrameCount(%v) = %d, want %d", tc.d, got, tc.want)

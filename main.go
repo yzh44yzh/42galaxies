@@ -1,7 +1,7 @@
 // 42galaxies renders a Standard MIDI File into a silent MP4 of animated
-// circles in sync with the music (docs/poc-spec.md). This slice: every NoteOn
-// spawns a circle that appears at its frame-quantized time and persists to
-// the end of the video (growth and fade are a later slice).
+// circles in sync with the music (docs/poc-spec.md). Circles are born at
+// their notes, grow while sustained, fade after NoteOff, and the video ends
+// when the last circle has fully faded.
 package main
 
 import (
@@ -16,9 +16,6 @@ import (
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
-
-// tail is the fixed span of video time after the last MIDI event.
-const tail = time.Second
 
 func main() {
 	if err := run(os.Args[1:], os.Stderr); err != nil {
@@ -86,7 +83,19 @@ func run(args []string, stderr io.Writer) error {
 
 	leadInDur := time.Duration(*leadIn * float64(time.Second))
 	cs := circles.Place(tl.Notes, *seed, leadInDur)
-	scene := render.NewScene(cs, bg)
-	length := leadInDur + tl.Duration + tail
-	return render.Encode(*out, render.FrameCount(length), scene)
+	// The scene's growth clock runs on song beats: video time minus lead-in
+	// through the inverse tempo map.
+	beatsAt := func(vt time.Duration) float64 { return tl.BeatsAt(vt - leadInDur) }
+	scene := render.NewScene(cs, bg, beatsAt)
+	// The video ends when the last circle has fully faded — no fixed tail
+	// (spec §4).
+	length := scene.VideoEnd()
+	if length <= 0 {
+		length = leadInDur // no notes: a bare lead-in of background
+	}
+	frames := render.FrameCount(length)
+	if frames == 0 {
+		frames = 1 // degenerate input (no notes, no lead-in)
+	}
+	return render.Encode(*out, frames, scene)
 }
