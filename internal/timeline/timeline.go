@@ -38,11 +38,9 @@ type Note struct {
 }
 
 // Timeline is a MIDI file's wall-clock timeline: its notes (sorted by start
-// time), its duration, and the tempo map needed to convert wall-clock time
-// back to beats.
+// time) and the tempo map needed to convert wall-clock time back to beats.
 type Timeline struct {
-	Notes    []Note
-	Duration time.Duration // wall-clock time of the last event in the file
+	Notes []Note
 
 	smf      *smf.SMF
 	tpqn     int64
@@ -50,8 +48,8 @@ type Timeline struct {
 }
 
 // Read parses a Standard MIDI File: every note (all tracks and channels
-// merged), the track duration, and the tempo map. NoteOffs are matched to
-// NoteOns per channel and key, first-open first-closed; hanging notes (no
+// merged) and the tempo map. NoteOffs are matched to NoteOns per channel
+// and key, first-open first-closed; hanging notes (no
 // NoteOff by end of track) end at their own track's end-of-track; notes
 // shorter than half a beat are treated as sustaining for half a beat
 // (spec §3).
@@ -141,9 +139,8 @@ func Read(r io.Reader) (*Timeline, error) {
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 
 	tl := &Timeline{
-		Duration: time.Duration(f.TimeAt(maxTick)) * time.Microsecond,
-		smf:      f,
-		tpqn:     tpqn,
+		smf:  f,
+		tpqn: tpqn,
 		// BeatsAt is queried up to the last fade-out, at (maxEnd+fadeBeats).
 		searchHi: maxEnd + int64(fadeBeats*float64(tpqn)),
 	}

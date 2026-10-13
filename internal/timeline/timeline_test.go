@@ -48,9 +48,6 @@ func TestRead_CollectsNotes(t *testing.T) {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
 		}
 	}
-	if tl.Duration != time.Second {
-		t.Errorf("Duration = %v, want %v", tl.Duration, time.Second)
-	}
 }
 
 // A note shorter than half a beat (TPQN/2 = 240 ticks) is treated as
@@ -197,9 +194,6 @@ func TestRead_FadeFollowsNoteOffTempo(t *testing.T) {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
 		}
 	}
-	if tl.Duration != 2*time.Second {
-		t.Errorf("Duration = %v, want %v", tl.Duration, 2*time.Second)
-	}
 }
 
 // BeatsAt inverts the tempo map: wall-clock time → song beats (ticks/TPQN).
@@ -251,8 +245,7 @@ func TestRead_RejectsSMPTE(t *testing.T) {
 }
 
 // The repo's test fixture: 90 BPM (666667 µs/quarter), TPQN 480, last event
-// at tick 46560 = 97 quarter notes → exactly 97×666667 µs. (Verified against
-// an independent parse of the file.) Every note gets a lifecycle span: end
+// at tick 46560 = 97 quarter notes. Every note gets a lifecycle span: end
 // after start by at least half a beat, fade of one 90-BPM beat.
 func TestRead_PanteraRosaSample(t *testing.T) {
 	f, err := os.Open("../../samples/pantera_rosa.mid")
@@ -263,9 +256,6 @@ func TestRead_PanteraRosaSample(t *testing.T) {
 	tl, err := timeline.Read(f)
 	if err != nil {
 		t.Fatalf("Read: unexpected error: %v", err)
-	}
-	if want := 64666699 * time.Microsecond; tl.Duration != want {
-		t.Errorf("Duration = %v, want %v", tl.Duration, want)
 	}
 	if len(tl.Notes) == 0 {
 		t.Fatal("Read found no notes in pantera_rosa.mid")
@@ -293,9 +283,6 @@ func TestRead_ConstantTempo(t *testing.T) {
 		miditest.E(0, miditest.EOT),
 	))
 	tl := read(t, f)
-	if tl.Duration != time.Second {
-		t.Errorf("Duration = %v, want %v", tl.Duration, time.Second)
-	}
 	if len(tl.Notes) != 1 || tl.Notes[0].End != time.Second || tl.Notes[0].EndBeat != 2 {
 		t.Errorf("notes = %+v, want one note ending at 1s / 2 beats", tl.Notes)
 	}
