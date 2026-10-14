@@ -793,3 +793,48 @@ func TestEndToEnd_TopMotion(t *testing.T) {
 		t.Errorf("top-motion video = %d frames, want348", got)
 	}
 }
+
+func TestEndToEnd_Prerender(t *testing.T) {
+	requireFFmpeg(t)
+	oldW, oldH := render.Width, render.Height
+	render.Width, render.Height = 160, 90
+	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
+	// A channel first appearing after the cut still contributes to the layout.
+	// The first note sustains past 20s, so the final preview frame must not fade.
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 1)),
+		miditest.E(19680, miditest.NoteOff(60)), // 20.5s
+		miditest.E(1440, []byte{0x99, 66, 100}), // channel 10 at 22s
+		miditest.E(480, []byte{0x89, 66, 0}),
+		miditest.E(0, miditest.EOT),
+	))
+	dir := t.TempDir()
+	full := renderFixture(t, dir, "full", data)
+	preview := renderFixture(t, dir, "preview", data, "--prerender")
+	if got := frameCount(t, preview); got != 1200 {
+		t.Errorf("preview = %d frames, want 1200", got)
+	}
+	for _, frame := range []int{600, 1199} {
+		a, b := decodeFrame(t, full, frame), decodeFrame(t, preview, frame)
+		if n := diffPixels(a, b, 16); n > 100 {
+			t.Errorf("preview differs from full render at frame %d in %d pixels", frame, n)
+		}
+	}
+	// A naturally short input is identical with or without preview mode.
+	short := miditest.SMF(0, 480, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 100)), miditest.E(480, miditest.NoteOff(60)), miditest.E(0, miditest.EOT),
+	))
+	shortFull := renderFixture(t, dir, "short-full", short)
+	shortPreview := renderFixture(t, dir, "short-preview", short, "--prerender")
+	a, err := os.ReadFile(shortFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(shortPreview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) {
+		t.Error("preview changed or padded a naturally short video")
+	}
+}

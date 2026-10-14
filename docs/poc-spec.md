@@ -7,8 +7,8 @@ The locked specification for the 42galaxies proof of concept. Complete enough th
 A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated circles, perfectly in sync with the music:
 
 ```
-42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
-42galaxies input.mid --info [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid --info [--prerender] [--lead-in 0.5]
 ```
 
 No config file, no subcommands. Defaults: `--animation default`, `--seed 1`, `--background black`, `--lead-in 0.5`.
@@ -34,7 +34,12 @@ Library: **`gitlab.com/gomidi/midi/v2`** (`smf` subpackage) — full tempo map v
 
 - 60 fps; **frame N shows time t = N/60 s** exactly (offline deterministic rendering, never real-time capture). Note events are frame-quantized: max visual timing error ±8.3 ms.
 - The video timeline starts with a fixed **lead-in** (default 0.5 s) before the first note event.
-- **Video length**: ends when the last circle has fully faded. No cap.
+- **Video length**: ends when the last circle has fully faded. `--prerender` caps
+  the output at 20 seconds (1,200 frames), including the lead-in, without padding
+  shorter videos or adding an ending fade. Keep the full scene and all channels
+  when placing circles so the preview matches the full render’s opening. Quality,
+  seed, animation, and layout are identical. Planned video duration (including in
+  `--info` mode) and progress use the capped frame count.
 
 ## 5. Circle lifecycle
 

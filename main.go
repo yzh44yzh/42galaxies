@@ -29,14 +29,15 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("42galaxies", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output mp4 path (required unless --info)")
+	prerender := fs.Bool("prerender", false, "render at most the first 20 seconds")
 	infoOnly := fs.Bool("info", false, "show MIDI information without rendering")
 	animationName := fs.String("animation", "default", "animation type: default|right-motion|top-motion")
 	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
-		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--prerender] [--lead-in 0.5]")
 		fs.PrintDefaults()
 	}
 	// The usage line puts the input file before the flags, but stdlib flag
@@ -105,6 +106,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	frames := render.FrameCount(length)
 	if frames == 0 {
 		frames = 1 // degenerate input (no notes, no lead-in)
+	}
+	if *prerender {
+		frames = min(frames, 20*render.FPS)
 	}
 	videoDuration := time.Duration(frames) * time.Second / render.FPS
 	if err := tl.Info.Write(stdout, inputs[0], videoDuration); err != nil {

@@ -107,6 +107,7 @@ func TestRun_InfoOnly(t *testing.T) {
 	t.Setenv("PATH", dir) // info must succeed without ffmpeg installed
 	for _, args := range [][]string{
 		{mid, "--info"},
+		{mid, "--info", "--prerender"},
 		{"--info", mid},
 		{mid, "--info", "-o", output},
 	} {
@@ -170,6 +171,21 @@ func TestRun_InfoReportsExtendedMotionDuration(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), "MIDI duration: 500ms\nVideo duration: 5.8s") {
 			t.Errorf("incorrect motion durations: %s", out.String())
+		}
+	}
+}
+
+func TestRun_PrerenderInfoCapsDuration(t *testing.T) {
+	for _, kind := range []string{"default", "right-motion", "top-motion"} {
+		var out bytes.Buffer
+		if err := run([]string{"samples/x-mass-song-2023.mid", "--info", "--prerender", "--animation", kind}, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "MIDI duration: 1m28s\nVideo duration: 20s") {
+			t.Errorf("incorrect preview duration for %s: %s", kind, out.String())
+		}
+		if strings.Contains(out.String(), "Rendering:") {
+			t.Errorf("info mode printed progress: %s", out.String())
 		}
 	}
 }

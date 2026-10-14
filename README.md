@@ -5,8 +5,8 @@ A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated cir
 ## Usage
 
 ```
-42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
-42galaxies input.mid --info [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid --info [--prerender] [--lead-in 0.5]
 ```
 
 Output: silent h264 mp4, 2560×1440 @ 60 fps. SMPTE-timebase MIDI files are rejected (PoC limitation).
@@ -52,11 +52,18 @@ Choose an animation with `--animation`:
   unmarked; circles can grow across them. Birth radii use the same channel-count
   scaling as the other types.
 
+Use `--prerender` for a quick visual check: render at most the first 20 seconds
+of video, including the lead-in, with the same quality, layout, seed, and animation
+as the full render. It ends with a direct cut, without an added fade. Shorter
+videos retain their natural ending. `--info --prerender` reports the capped
+planned duration, and rendering progress covers only the preview.
+
 ### Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-o` | (required for rendering) | Output mp4 path |
+| `--prerender` | false | Render only the first 20 seconds (or less for shorter videos) |
 | `--info` | false | Print MIDI information and exit without rendering |
 | `--animation` | default | Animation type: `default`, `right-motion`, or `top-motion` |
 | `--seed` | 1 | RNG seed for circle placement; same input + same seed → byte-identical video |
@@ -70,6 +77,13 @@ Choose an animation with `--animation`:
 ## Development
 
 ```
-go build -o 42galaxies .
+make build
+make render             # render samples/x-mass-song-2023.mid to out.mp4
+make render ANIMATION=top-motion
+make prerender          # first 20 seconds, saved to preview.mp4
+make prerender ANIMATION=top-motion
 go test ./... -count=1   # end-to-end tests need ffmpeg on PATH
 ```
+
+`make render` and `make prerender` build the app first. Override `SAMPLE`, `OUTPUT`, or `ANIMATION`
+to render another file, change the output path, or select an animation type.
