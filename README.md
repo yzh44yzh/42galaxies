@@ -27,6 +27,12 @@ Rendering progress follows the summary on stdout as one updating line:
 and holds at 99% while the encoder finishes. Only successful encoding prints
 100%, followed by a newline. `--info` does not print progress.
 
+Channels containing notes occupy equal-height horizontal bands, ordered by MIDI
+channel number from top to bottom. Circles start inside their band at a size
+scaled to its height, then grow freely into neighboring space. Bands remain
+fixed during silence and have no labels or divider lines. A single channel
+uses the full screen.
+
 ### Flags
 
 | Flag | Default | Meaning |

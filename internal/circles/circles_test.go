@@ -1,6 +1,7 @@
 package circles_test
 
 import (
+	"fmt"
 	"image/color"
 	"math"
 	"reflect"
@@ -156,5 +157,67 @@ func TestPlace_FullyInFrameAtBirth(t *testing.T) {
 					seed, c.X, c.Y, c.R, render.Width, render.Height)
 			}
 		}
+	}
+}
+
+func TestPlace_ChannelBands(t *testing.T) {
+	for _, count := range []int{1, 2, 3, 16} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			notes := make([]timeline.Note, count*2)
+			for i := range notes {
+				// Descending input order must not determine band order. Notes
+				// for each channel recur later, after a long silent interval.
+				channel := count - 1 - i%count
+				notes[i] = timeline.Note{Channel: uint8(channel), Key: 60, Vel: 127,
+					Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * time.Minute}}
+			}
+			for seed := int64(0); seed < 8; seed++ {
+				got := circles.Place(notes, seed, 0)
+				if !reflect.DeepEqual(got, circles.Place(notes, seed, 0)) {
+					t.Fatal("channel layout is not deterministic")
+				}
+				for i, c := range got {
+					height := float64(render.Height) / float64(count)
+					top := float64(notes[i].Channel) * height
+					if c.Y-c.R < top || c.Y+c.R > top+height || c.X < c.R || c.X+c.R > float64(render.Width) {
+						t.Errorf("channel %d circle (%v,%v) radius %v outside birth band %v..%v", notes[i].Channel, c.X, c.Y, c.R, top, top+height)
+					}
+					if want := 360.0 / float64(count); c.R != want {
+						t.Errorf("radius = %v, want %v", c.R, want)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPlace_UnusedChannelsDoNotLeaveGaps(t *testing.T) {
+	notes := []timeline.Note{
+		{Channel: 9, Key: 60, Vel: 127}, // channel 10 goes below channel 3
+		{Channel: 2, Key: 60, Vel: 127},
+	}
+	cs := circles.Place(notes, 1, 0)
+	if cs[0].Y-cs[0].R < 720 || cs[1].Y+cs[1].R > 720 || cs[0].R != 180 || cs[1].R != 180 {
+		t.Fatalf("expected two filled bands in channel order, got %+v", cs)
+	}
+	if got := circles.Place(nil, 1, 0); len(got) != 0 {
+		t.Errorf("empty notes spawned circles: %+v", got)
+	}
+}
+
+func TestPlace_GrowthExtendsIntoNeighboringBand(t *testing.T) {
+	notes := []timeline.Note{
+		{Channel: 2, Key: 60, Vel: 127, Lifecycle: timeline.Lifecycle{End: time.Second, Fade: 1500 * time.Millisecond}},
+		{Channel: 9, Key: 66, Vel: 127},
+	}
+	cs := circles.Place(notes, 1, 0)
+	// Isolate the upper circle so the lower circle cannot color this pixel.
+	scene := render.NewScene(cs[:1], color.RGBA{A: 255}, func(d time.Duration) float64 { return 2 * d.Seconds() })
+	x, y := int(math.Round(cs[0].X)), 730 // just inside the lower band
+	if p := scene.Frame(0).RGBAAt(x, y); p.R != 0 {
+		t.Fatalf("upper circle already crosses the band at birth: %v", p)
+	}
+	if p := scene.Frame(90).RGBAAt(x, y); p.R == 0 {
+		t.Error("growing upper circle was clipped at its band boundary")
 	}
 }

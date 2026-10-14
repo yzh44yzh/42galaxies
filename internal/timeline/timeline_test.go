@@ -287,3 +287,38 @@ func TestRead_ConstantTempo(t *testing.T) {
 		t.Errorf("notes = %+v, want one note ending at 1s / 2 beats", tl.Notes)
 	}
 }
+
+// Channel identity survives matching, minimum duration, and hanging notes,
+// including when the same channel is spread across tracks.
+func TestRead_PreservesChannels(t *testing.T) {
+	tl := read(t, miditest.SMF(1, 480,
+		miditest.Track(
+			miditest.E(0, []byte{0x92, 60, 100}),
+			miditest.E(0, []byte{0x99, 60, 90}),
+			miditest.E(480, []byte{0x89, 60, 0}),
+			miditest.E(480, []byte{0x82, 60, 0}),
+			miditest.E(0, miditest.EOT),
+		),
+		miditest.Track(
+			miditest.E(480, []byte{0x92, 64, 80}), // same channel, hanging
+			miditest.E(480, miditest.EOT),
+		),
+	))
+	if len(tl.Notes) != 3 {
+		t.Fatalf("got %d notes, want 3", len(tl.Notes))
+	}
+	want := map[uint8]struct {
+		channel uint8
+		end     time.Duration
+	}{
+		90:  {9, 500 * time.Millisecond},
+		100: {2, time.Second},
+		80:  {2, time.Second},
+	}
+	for _, n := range tl.Notes {
+		w := want[n.Vel]
+		if n.Channel != w.channel || n.End != w.end {
+			t.Errorf("note = %+v, want channel %d and end %v", n, w.channel, w.end)
+		}
+	}
+}

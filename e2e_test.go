@@ -674,3 +674,26 @@ func nonBlackCounts(t *testing.T, mp4 string) []int {
 	}
 	return counts
 }
+
+func TestEndToEnd_ChannelBands(t *testing.T) {
+	requireFFmpeg(t)
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, []byte{0x92, 60, 127}), // channel 3, upper band
+		miditest.E(0, []byte{0x99, 66, 127}), // channel 10, lower band
+		miditest.E(480, []byte{0x82, 60, 0}),
+		miditest.E(0, []byte{0x89, 66, 0}),
+		miditest.E(0, miditest.EOT),
+	))
+	out := renderFixture(t, t.TempDir(), "bands", data)
+	cs := place(t, data, 1)
+	if len(cs) != 2 || cs[0].Y+cs[0].R > 720 || cs[1].Y-cs[1].R < 720 {
+		t.Fatalf("channels 3 and 10 should occupy upper and lower halves: %+v", cs)
+	}
+	img := decodeFrame(t, out, 30)
+	for _, c := range cs {
+		cx, cy := int(math.Round(c.X)), int(math.Round(c.Y))
+		if !nearColor(img, cx, cy, onBlack(c.C), 16) {
+			t.Errorf("channel circle missing at (%d,%d), want %v", cx, cy, onBlack(c.C))
+		}
+	}
+}

@@ -9,7 +9,7 @@ The single visual entity of the PoC. Born on a note's `NoteOn` at its target rad
 _Avoid_: bubble, blob, shape
 
 **Target radius**:
-A circle's radius at birth, linearly mapped from the note's velocity (0–127 → ~30–360px at 2560×1440).
+A circle's radius at birth, linearly mapped from the note's velocity (0–127 → ~30–360px at 2560×1440 for one active channel), scaled to its channel band’s height.
 
 **Pitch class**:
 Note number mod 12. Determines circle color via a hue wheel, so all octaves of the same pitch share a color.
@@ -28,3 +28,6 @@ A note with no `NoteOff` before the end of its track. Its `NoteOff` is taken at 
 
 **Fade**:
 The transparency ramp a circle undergoes after `NoteOff`: from 80% opacity to fully transparent over exactly three beats through the tempo map. The circle continues growing during the fade.
+
+**Channel band**:
+A fixed horizontal region assigned to a MIDI channel containing notes. Bands have equal height and follow channel-number order from top to bottom. Circles start inside their channel’s band and may grow into neighboring bands.

@@ -30,26 +30,43 @@ func PitchClassColor(pc uint8) color.RGBA {
 
 // Place births one circle per note: the note's lifecycle shifted onto the
 // video timeline by the lead-in, color from pitch class, target radius from
-// velocity, and a uniform-random position with margin ≥ target radius
-// (fully in-frame at birth) drawn from a seeded RNG (spec §5-6). Place does
+// velocity scaled to the channel band height, and a uniform-random position
+// fully inside that band at birth, drawn from a seeded RNG (spec §5-6).
+// Active channels occupy fixed equal-height bands in channel-number order;
+// growth can extend beyond those bands. Place does
 // NOT sort: render.NewScene owns the birth-order sort for painter's-order
 // compositing (spec §7). The RNG draws positions in the input order, so
 // pass notes in a deterministic order (timeline.Read returns them sorted by
 // start time) and a given seed always yields the same layout.
 func Place(notes []timeline.Note, seed int64, leadIn time.Duration) []render.Circle {
 	cs := make([]render.Circle, len(notes))
-	for i, n := range notes {
-		cs[i] = render.Circle{
-			Lifecycle: n.Lifecycle.Shifted(leadIn),
-			R:         TargetRadius(n.Vel, render.Height),
-			C:         PitchClassColor(n.Key % 12),
+	if len(notes) == 0 {
+		return cs
+	}
+	var active [16]bool
+	for _, n := range notes {
+		active[n.Channel] = true
+	}
+	var bands [16]int
+	count := 0
+	for channel, used := range active {
+		if used {
+			bands[channel] = count
+			count++
 		}
 	}
+	bandHeight := float64(render.Height) / float64(count)
 	rng := rand.New(rand.NewSource(seed))
-	for i := range cs {
-		r := cs[i].R
-		cs[i].X = r + rng.Float64()*(float64(render.Width)-2*r)
-		cs[i].Y = r + rng.Float64()*(float64(render.Height)-2*r)
+	for i, n := range notes {
+		r := TargetRadius(n.Vel, render.Height) / float64(count)
+		top := float64(bands[n.Channel]) * bandHeight
+		cs[i] = render.Circle{
+			Lifecycle: n.Lifecycle.Shifted(leadIn),
+			R:         r,
+			C:         PitchClassColor(n.Key % 12),
+			X:         r + rng.Float64()*(float64(render.Width)-2*r),
+			Y:         top + r + rng.Float64()*(bandHeight-2*r),
+		}
 	}
 	return cs
 }

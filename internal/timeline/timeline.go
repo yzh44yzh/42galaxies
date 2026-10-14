@@ -51,6 +51,7 @@ func (l Lifecycle) Shifted(dt time.Duration) Lifecycle {
 type Note struct {
 	Lifecycle
 	Key, Vel uint8
+	Channel  uint8 // MIDI channel, 0–15
 }
 
 // Timeline is a MIDI file's wall-clock timeline: its notes (sorted by start
@@ -100,6 +101,7 @@ func Read(r io.Reader) (*Timeline, error) {
 	type span struct {
 		start, end int64 // absolute ticks
 		key, vel   uint8
+		channel    uint8
 	}
 	type noteKey struct{ ch, key uint8 }
 	var spans []span
@@ -126,7 +128,7 @@ func Read(r io.Reader) (*Timeline, error) {
 				}
 				p := q[0]
 				open[k] = q[1:]
-				spans = append(spans, span{p.tick, abs, p.key, p.vel})
+				spans = append(spans, span{p.tick, abs, p.key, p.vel, k.ch})
 			}
 		}
 		// Hanging notes end at their own track's end-of-track (spec §3).
@@ -144,7 +146,7 @@ func Read(r io.Reader) (*Timeline, error) {
 		})
 		for _, k := range keys {
 			for _, p := range open[k] {
-				spans = append(spans, span{p.tick, abs, p.key, p.vel})
+				spans = append(spans, span{p.tick, abs, p.key, p.vel, k.ch})
 			}
 		}
 	}
@@ -179,8 +181,9 @@ func Read(r io.Reader) (*Timeline, error) {
 				StartBeat: float64(s.start) / float64(tpqn),
 				EndBeat:   float64(s.end) / float64(tpqn),
 			},
-			Key: s.key,
-			Vel: s.vel,
+			Key:     s.key,
+			Vel:     s.vel,
+			Channel: s.channel,
 		})
 	}
 	return tl, nil
