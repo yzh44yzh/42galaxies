@@ -245,11 +245,10 @@ func TestRead_RejectsSMPTE(t *testing.T) {
 	}
 }
 
-// The repo's test fixture: 90 BPM (666667 µs/quarter), TPQN 480, last event
-// at tick 46560 = 97 quarter notes. Every note gets a lifecycle span: end
-// after start by at least half a beat, fade of three 90-BPM beats.
-func TestRead_PanteraRosaSample(t *testing.T) {
-	f, err := os.Open("../../samples/pantera_rosa.mid")
+// The repo's test fixture: 120 BPM, TPQN 480, 378 notes on two channels.
+// Every note sustains for at least half a beat and fades for three beats.
+func TestRead_XMassSong2023Sample(t *testing.T) {
+	f, err := os.Open("../../samples/x-mass-song-2023.mid")
 	if err != nil {
 		t.Fatalf("open fixture: %v", err)
 	}
@@ -258,15 +257,15 @@ func TestRead_PanteraRosaSample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: unexpected error: %v", err)
 	}
-	if len(tl.Notes) == 0 {
-		t.Fatal("Read found no notes in pantera_rosa.mid")
+	if len(tl.Notes) != 378 || len(tl.Info.Channels) != 2 || tl.Info.Tempo != 120 || tl.Info.Duration != 88*time.Second {
+		t.Fatalf("unexpected x-mass-song-2023.mid metadata: %+v", tl.Info)
 	}
 	for i, n := range tl.Notes {
-		if n.End < n.Start+333333*time.Microsecond {
-			t.Errorf("notes[%d] span %v..%v: shorter than half a 90-BPM beat", i, n.Start, n.End)
+		if n.End < n.Start+250*time.Millisecond {
+			t.Errorf("notes[%d] span %v..%v: shorter than half a 120-BPM beat", i, n.Start, n.End)
 		}
-		if n.Fade < 2000000*time.Microsecond || n.Fade > 2000002*time.Microsecond {
-			t.Errorf("notes[%d].Fade = %v, want three 90-BPM beats (~2000001 µs)", i, n.Fade)
+		if n.Fade != 1500*time.Millisecond {
+			t.Errorf("notes[%d].Fade = %v, want three 120-BPM beats (1.5s)", i, n.Fade)
 		}
 		if i > 0 && n.Start < tl.Notes[i-1].Start {
 			t.Errorf("notes[%d].Start = %v < previous %v: not sorted", i, n.Start, tl.Notes[i-1].Start)

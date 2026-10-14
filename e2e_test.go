@@ -558,16 +558,11 @@ func TestEndToEnd_Chord(t *testing.T) {
 	}
 }
 
-// Acceptance (spec §10): the repo's sample renders with the approved
-// motion. Rendered through the CLI at a reduced 640×360 resolution to keep
-// the test fast; no pixel-exact comparison against the prototype video.
-//
-// pantera_rosa.mid: 90 BPM, TPQN 480, 139 notes, one track ending at tick
-// 46560 (97 beats). The first NoteOn is at beat 1 (t=0.667s → frame 70 with
-// the 0.5s lead-in); the last NoteOff is at tick 46559 (t≈64.665s) with a
-// three-beat fade (2s), so the video is 0.5+64.665+2 = 67.165s →
-// ceil(4029.92) = 4030 frames.
-func TestEndToEnd_PanteraRosaSample(t *testing.T) {
+// Acceptance (spec §10): render the sample through the CLI at reduced
+// 640×360 resolution. x-mass-song-2023.mid has 378 notes on two channels at
+// 120 BPM. The final sustain ends at 88s, followed by a three-beat (1.5s)
+// fade; with the 0.5s lead-in, the video lasts 90s (5400 frames).
+func TestEndToEnd_XMassSong2023Sample(t *testing.T) {
 	if testing.Short() {
 		t.Skip("acceptance render of the full sample")
 	}
@@ -577,18 +572,18 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	render.Width, render.Height = 640, 360
 	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
 
-	const wantFrames = 4030
-	out := filepath.Join(t.TempDir(), "pantera.mp4")
-	if err := run([]string{"samples/pantera_rosa.mid", "-o", out}, io.Discard, io.Discard); err != nil {
+	const wantFrames = 5400
+	out := filepath.Join(t.TempDir(), "x-mass-song-2023.mp4")
+	if err := run([]string{"samples/x-mass-song-2023.mid", "-o", out}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if got := frameCount(t, out); got != wantFrames {
-		t.Errorf("video = %d frames, want %d (0.5s lead-in + last fade ending 66.665s in)", got, wantFrames)
+		t.Errorf("video = %d frames, want %d (0.5s lead-in + last fade ending 89.5s in)", got, wantFrames)
 	}
 
-	// The first circle appears at the first note's frame (70): the frame
-	// before is still plain background at the circle's center.
-	f, err := os.Open("samples/pantera_rosa.mid")
+	// The first circle appears at the frame nearest its MIDI timestamp plus
+	// lead-in; the frame before is still plain background.
+	f, err := os.Open("samples/x-mass-song-2023.mid")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,12 +593,13 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 		t.Fatalf("timeline.Read: %v", err)
 	}
 	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.Default)
+	firstFrame := int(math.Round((tl.Notes[0].Start + 500*time.Millisecond).Seconds() * render.FPS))
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	if nearColor(decodeFrame(t, out, 69), cx, cy, onBlack(cs[0].C), 16) {
-		t.Errorf("frame 69 (before the first note): circle color already visible at (%d,%d)", cx, cy)
+	if nearColor(decodeFrame(t, out, firstFrame-1), cx, cy, onBlack(cs[0].C), 16) {
+		t.Errorf("frame %d (before the first note): circle color already visible at (%d,%d)", firstFrame-1, cx, cy)
 	}
-	if !nearColor(decodeFrame(t, out, 70), cx, cy, onBlack(cs[0].C), 16) {
-		t.Errorf("frame 70 (first note): pixel (%d,%d) is not the first circle's color %v", cx, cy, cs[0].C)
+	if !nearColor(decodeFrame(t, out, firstFrame), cx, cy, onBlack(cs[0].C), 16) {
+		t.Errorf("frame %d (first note): pixel (%d,%d) is not the first circle's color %v", firstFrame, cx, cy, cs[0].C)
 	}
 
 	// Content appears then disappears: the non-black pixel counts start at
@@ -612,14 +608,14 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	if len(counts) != wantFrames {
 		t.Fatalf("decoded %d frames, want %d", len(counts), wantFrames)
 	}
-	for i := 0; i < 70; i++ {
+	for i := 0; i < firstFrame; i++ {
 		if counts[i] != 0 {
-			t.Errorf("frame %d: %d non-black px before the first note (frame 70), want 0", i, counts[i])
+			t.Errorf("frame %d: %d non-black px before the first note (frame %d), want 0", i, counts[i], firstFrame)
 			break
 		}
 	}
-	if counts[70] == 0 {
-		t.Error("frame 70 (first note): no content, want the first circle visible")
+	if counts[firstFrame] == 0 {
+		t.Errorf("frame %d (first note): no content, want the first circle visible", firstFrame)
 	}
 	peak, lastNonBlack := 0, -1
 	for i, n := range counts {
@@ -633,8 +629,8 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	if peak < 2000 {
 		t.Errorf("peak content = %d px, want a substantial scene (≥2000)", peak)
 	}
-	if lastNonBlack <= 70 || lastNonBlack >= wantFrames-1 {
-		t.Errorf("content last visible on frame %d, want strictly between the first note (70) and the last frame (%d)", lastNonBlack, wantFrames-1)
+	if lastNonBlack <= firstFrame || lastNonBlack >= wantFrames-1 {
+		t.Errorf("content last visible on frame %d, want strictly between the first note (%d) and the last frame (%d)", lastNonBlack, firstFrame, wantFrames-1)
 	}
 	if counts[wantFrames-1] != 0 {
 		t.Errorf("last frame: %d non-black px, want 0 — the video ends when the last circle has fully faded", counts[wantFrames-1])

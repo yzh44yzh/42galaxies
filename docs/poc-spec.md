@@ -128,7 +128,7 @@ then print 100% and a newline. On failure, end the line without printing 100%.
 
 ## 10. Acceptance
 
-- `42galaxies samples/pantera_rosa.mid -o out.mp4` reproduces the prototype's approved motion (see [#5](https://github.com/yzh44yzh/42galaxies/issues/5)) at full resolution.
+- `42galaxies samples/x-mass-song-2023.mid -o out.mp4` renders the sample in sync at full resolution, with active channels in their assigned bands.
 - Deterministic: same input + same seed → byte-identical frames.
 - Sync: a note's `NoteOn` frame corresponds to its tempo-map timestamp within one frame (±8.3 ms).
 
