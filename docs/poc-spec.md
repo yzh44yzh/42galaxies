@@ -7,11 +7,11 @@ The locked specification for the 42galaxies proof of concept. Complete enough th
 A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated circles, perfectly in sync with the music:
 
 ```
-42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]
 42galaxies input.mid --info [--lead-in 0.5]
 ```
 
-No config file, no subcommands. Defaults: `--seed 1`, `--background black`, `--lead-in 0.5`.
+No config file, no subcommands. Defaults: `--animation default`, `--seed 1`, `--background black`, `--lead-in 0.5`.
 
 ## 2. Scope
 
@@ -44,7 +44,7 @@ A circle is born on `NoteOn` and removed when fully transparent:
 | --- | --- |
 | Birth | Appears at its **target radius** (not 0), at 80% opacity |
 | Sustain | Grows **+50% of target radius per beat** (ticks/TPQN; tempo-independent beat count), linear, unbounded. Tunable constant. |
-| `NoteOff` | Fade begins; growth continues at the same rate |
+| `NoteOff` | Default begins fading; right-motion waits for the center to reach the left edge if needed. Growth continues at the same rate. |
 | Fade | Alpha ramps linearly 0.8 → 0 over **exactly three beats** through the tempo map (`TimeAt(end + 3*TPQN) − TimeAt(end)`); growth continues |
 
 ## 6. Visual mapping
@@ -52,8 +52,27 @@ A circle is born on `NoteOn` and removed when fully transparent:
 - **Color**: pitch class (`note % 12`) → hue wheel, HSV `(pc/12, 0.85, 1.0)`. Octaves share color.
 - **Target radius**: linear map of velocity 0–127 → **30–360 px at 2560×1440**, scaled proportionally with channel band height (frame height divided by the number of channels containing notes). Tunable range.
 - **Channel bands**: channels containing notes occupy equal-height horizontal bands, ordered by MIDI channel number from top to bottom, with no gaps for unused channels. The same channel across tracks shares a band. Bands stay fixed throughout the video, including silence, and have no divider lines or labels. One active channel uses the full frame.
-- **Position**: uniform random within the note’s channel band with margin ≥ target radius (fully inside the band **at birth**), from a **seeded RNG** (`--seed`, default 1 → reproducible runs). Grown circles may extend into neighboring bands and clip at the frame edges; no band clipping, re-positioning, or radius clamping.
+- **Position (`default`)**: uniform random within the note’s channel band with margin ≥ target radius (fully inside the band **at birth**), from a **seeded RNG** (`--seed`, default 1 → reproducible runs). Grown circles may extend into neighboring bands and clip at the frame edges; no band clipping, re-positioning, or radius clamping.
 - **Background**: solid `--background` fill (black default, white optional).
+
+### Animation types
+
+One animation type applies to the whole video, selected with
+`--animation default|right-motion` (default: `default`). Unknown types are rejected.
+
+- **default**: the existing seeded random X/Y placement and stationary centers.
+- **right-motion**: every circle starts at `x = 0.95 × frameWidth`, with the same
+  seeded random Y placement and radius scaling in channel bands. Large circles
+  may initially clip at the right edge. For `b` beats since birth,
+  `x = 0.95 × frameWidth − frameWidth × max(b, 0) / 8`. All circles share a speed
+  of one screen width per eight beats, honoring the full tempo map. Y stays fixed.
+  Movement continues through sustain and fade alongside growth. Sustain ends at
+  the later of MIDI NoteOff (including the minimum note duration) and 7.6 beats
+  after birth, when the center reaches the left edge. Keep 80% opacity until then,
+  followed by the existing three-beat fade through the tempo map. Round the
+  minimum sustain up to MIDI ticks, preserving longer notes. Video duration and
+  the inverse tempo lookup include the extended tail. Frame clipping and
+  painter's order remain the same. No wraparound.
 
 ## 7. Compositing
 
@@ -62,7 +81,7 @@ Circles overlap freely and composite with **plain source-over alpha**, later-bor
 ## 8. Rendering pipeline
 
 - **Offline, deterministic**: per frame, evaluate all active circles at that frame's timestamp and draw.
-- **Circle stamps**: antialiased circle masks generated **analytically** (per-pixel signed distance to the rim, ~1.5 px linear coverage ramp). Cache masks keyed by radius quantized to 1 px; fade is applied via the uniform source color's alpha in `draw.DrawMask`, so one mask serves all colors and fade levels.
+- **Circle stamps**: antialiased circle masks generated **analytically** (per-pixel signed distance to the rim, ~1.5 px linear coverage ramp). Cache masks keyed by radius quantized to 1 px, with a 64 MiB budget (clear the cache when a new stamp would exceed it, and do not cache oversized stamps); fade is applied via the uniform source color's alpha in `draw.DrawMask`, so one mask serves all colors and fade levels.
   - ⚠️ Do **not** rasterize per-circle cubic paths with `x/image/vector`'s bbox rasterizer: it produced fill artifacts (~9% area loss, position-dependent) in the prototype ([#5](https://github.com/yzh44yzh/42galaxies/issues/5)). The stamp-cache pattern itself is unaffected — only mask *generation* changes.
 - **Stack**: Go stdlib `image`, `image/draw` (+ `golang.org/x/image` as needed). Headless, no GPU/window. Frames are independent → sharding across goroutines is allowed but optional. (Research: [#3](https://github.com/yzh44yzh/42galaxies/issues/3) — benchmarked 72 fps single-threaded / 219 fps parallel at 1440p with 200 overlapping circles; a 3-minute track renders in ~2.5 min.)
 - **Encoding**: pipe raw RGBA frames to an `ffmpeg` subprocess (no cgo/bindings):

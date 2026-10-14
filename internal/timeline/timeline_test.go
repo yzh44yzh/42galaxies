@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
@@ -320,5 +321,54 @@ func TestRead_PreservesChannels(t *testing.T) {
 		if n.Channel != w.channel || n.End != w.end {
 			t.Errorf("note = %+v, want channel %d and end %v", n, w.channel, w.end)
 		}
+	}
+}
+
+func TestSustainAtLeast_ExtendsThroughTempoMap(t *testing.T) {
+	tl := read(t, miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(480, miditest.Tempo(1000000)), // 60 BPM after beat 2
+		miditest.E(0, miditest.EOT),
+	)))
+	originalDuration := tl.Info.Duration
+	tl.SustainAtLeast(7.6)
+	n := tl.Notes[0]
+	if n.EndBeat != 7.6 || n.End != 6600*time.Millisecond || n.Fade != 3*time.Second {
+		t.Errorf("extended lifecycle = %+v, want sustain to beat 7.6 / 6.6s and fade 3s", n.Lifecycle)
+	}
+	if got := tl.BeatsAt(n.End + n.Fade); got != 10.6 {
+		t.Errorf("tail beat = %v, want 10.6 (lookup must extend beyond original fade)", got)
+	}
+	if tl.Info.Duration != originalDuration {
+		t.Errorf("visual sustain changed original MIDI duration: %v", tl.Info.Duration)
+	}
+}
+
+func TestSustainAtLeast_PreservesLongNotesAndRoundsUp(t *testing.T) {
+	tl := read(t, miditest.SMF(1, 96, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(10, miditest.NoteOff(60)),
+		miditest.E(0, miditest.NoteOn(64, 100)),
+		miditest.E(1152, miditest.NoteOff(64)), // 12 beats, already longer than travel
+		miditest.E(0, miditest.EOT),
+	)))
+	original := append([]timeline.Note(nil), tl.Notes...)
+	tl.SustainAtLeast(0) // default policy
+	if !reflect.DeepEqual(tl.Notes, original) {
+		t.Fatal("default policy changed note lifetimes")
+	}
+	tl.SustainAtLeast(7.6)
+	if n := tl.Notes[0]; n.EndBeat < 7.6 || n.EndBeat > 7.6+1.0/96 {
+		t.Errorf("minimum must round up to the next tick: %v", n.EndBeat)
+	}
+	if tl.Notes[1] != original[1] {
+		t.Errorf("long note changed: %+v vs %+v", tl.Notes[1], original[1])
+	}
+	once := append([]timeline.Note(nil), tl.Notes...)
+	tl.SustainAtLeast(7.6)
+	if !reflect.DeepEqual(tl.Notes, once) {
+		t.Fatal("reapplying minimum extended sustain again")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
@@ -31,14 +32,17 @@ func PitchClassColor(pc uint8) color.RGBA {
 // Place births one circle per note: the note's lifecycle shifted onto the
 // video timeline by the lead-in, color from pitch class, target radius from
 // velocity scaled to the channel band height, and a uniform-random position
-// fully inside that band at birth, drawn from a seeded RNG (spec §5-6).
+// vertically inside that band at birth, drawn from a seeded RNG (spec §5-6).
+// Default uses random X fully in-frame; RightMotion fixes X at 95% of width,
+// allowing initial clipping at the right edge. Both consume the same RNG
+// draws so seed and Y positions remain consistent across animation types.
 // Active channels occupy fixed equal-height bands in channel-number order;
 // growth can extend beyond those bands. Place does
 // NOT sort: render.NewScene owns the birth-order sort for painter's-order
 // compositing (spec §7). The RNG draws positions in the input order, so
 // pass notes in a deterministic order (timeline.Read returns them sorted by
 // start time) and a given seed always yields the same layout.
-func Place(notes []timeline.Note, seed int64, leadIn time.Duration) []render.Circle {
+func Place(notes []timeline.Note, seed int64, leadIn time.Duration, kind animation.Type) []render.Circle {
 	cs := make([]render.Circle, len(notes))
 	if len(notes) == 0 {
 		return cs
@@ -61,11 +65,15 @@ func Place(notes []timeline.Note, seed int64, leadIn time.Duration) []render.Cir
 		r := TargetRadius(n.Vel, render.Height) / float64(count)
 		top := float64(bands[n.Channel]) * bandHeight
 		cs[i] = render.Circle{
+			Animation: kind,
 			Lifecycle: n.Lifecycle.Shifted(leadIn),
 			R:         r,
 			C:         PitchClassColor(n.Key % 12),
 			X:         r + rng.Float64()*(float64(render.Width)-2*r),
 			Y:         top + r + rng.Float64()*(bandHeight-2*r),
+		}
+		if kind == animation.RightMotion {
+			cs[i].X = animation.RightMotionStartX * float64(render.Width)
 		}
 	}
 	return cs

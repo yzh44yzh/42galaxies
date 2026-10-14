@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/miditest"
 	"github.com/yzh44yzh/42galaxies/internal/render"
@@ -145,7 +146,7 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 	if err != nil {
 		t.Fatalf("timeline.Read: %v", err)
 	}
-	cs := circles.Place(tl.Notes, seed, 500*time.Millisecond)
+	cs := circles.Place(tl.Notes, seed, 500*time.Millisecond, animation.Default)
 	out := make([]struct {
 		X, Y float64
 		R    float64
@@ -341,7 +342,11 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 	))
 	var outs [][]byte
 	for i := range 2 {
-		out := renderFixture(t, dir, fmt.Sprintf("det%d", i), data)
+		var args []string
+		if i == 1 {
+			args = []string{"--animation", "default"}
+		}
+		out := renderFixture(t, dir, fmt.Sprintf("det%d", i), data, args...)
 		b, err := os.ReadFile(out)
 		if err != nil {
 			t.Fatal(err)
@@ -592,7 +597,7 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("timeline.Read: %v", err)
 	}
-	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond)
+	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.Default)
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
 	if nearColor(decodeFrame(t, out, 69), cx, cy, onBlack(cs[0].C), 16) {
 		t.Errorf("frame 69 (before the first note): circle color already visible at (%d,%d)", cx, cy)
@@ -695,5 +700,57 @@ func TestEndToEnd_ChannelBands(t *testing.T) {
 		if !nearColor(img, cx, cy, onBlack(c.C), 16) {
 			t.Errorf("channel circle missing at (%d,%d), want %v", cx, cy, onBlack(c.C))
 		}
+	}
+}
+
+func TestEndToEnd_RightMotion(t *testing.T) {
+	requireFFmpeg(t)
+	oldW, oldH := render.Width, render.Height
+	render.Width, render.Height = 640, 360
+	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 127)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	out := renderFixture(t, t.TempDir(), "motion", data, "--animation", "right-motion")
+	tl, err := timeline.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.RightMotion)
+	cy := int(math.Round(cs[0].Y))
+	birth := decodeFrame(t, out, 30)
+	if !nearColor(birth, 608, cy, onBlack(circles.PitchClassColor(0)), 16) {
+		t.Error("circle did not start at 95% of frame width")
+	}
+	// Three beats after birth: center 608−3×80=368, radius 90×2.5=225.
+	// This frame is still opaque: the center has not reached the left edge.
+	moving := decodeFrame(t, out, 120)
+	left, right := render.Width, -1
+	for x := 0; x < render.Width; x++ {
+		if channel(moving, x, cy, 'r') > 32 {
+			left, right = min(left, x), max(right, x)
+		}
+	}
+	if !near((left+right)/2, 368, 4) || !near((right-left)/2, 225, 4) {
+		t.Errorf("motion frame bounds %d..%d: want center 368 and radius 225", left, right)
+	}
+	// At beat 7.6 (video t=4.3s), the center reaches the left edge and
+	// fading only now begins. A pixel inside the growing circle stays bright.
+	arrival := decodeFrame(t, out, 258)
+	if r := channel(arrival, 200, cy, 'r'); !near(r, 204, 16) {
+		t.Errorf("arrival at left edge: R=%d, want full initial opacity (~204)", r)
+	}
+	midFade := decodeFrame(t, out, 303) // video t=5.05s, half of the 3-beat fade
+	if r := channel(midFade, 200, cy, 'r'); !near(r, 102, 16) {
+		t.Errorf("fade after left-edge arrival: R=%d, want ~102", r)
+	}
+	if got := frameCount(t, out); got != 348 {
+		t.Errorf("right-motion video duration = %d frames, want 348 (7.6 beat sustain + 3 beat fade + lead-in)", got)
+	}
+	if r := channel(decodeFrame(t, out, 347), 200, cy, 'r'); r > 32 {
+		t.Errorf("last frame did not fade out: R=%d", r)
 	}
 }

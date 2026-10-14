@@ -5,7 +5,7 @@ A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated cir
 ## Usage
 
 ```
-42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]
 42galaxies input.mid --info [--lead-in 0.5]
 ```
 
@@ -33,12 +33,24 @@ scaled to its height, then grow freely into neighboring space. Bands remain
 fixed during silence and have no labels or divider lines. A single channel
 uses the full screen.
 
+Choose an animation with `--animation`:
+
+- `default`: circles appear at seeded random positions and grow in place.
+- `right-motion`: circles start at 95% of the frame width, with seeded random Y
+  positions in their channel bands. They move left one frame width every eight
+  beats while growing. They stay at 80% opacity until both the note has ended
+  and their center has reached the left edge (7.6 beats from birth), then fade
+  over three beats while continuing to move and grow. Tempo changes affect
+  motion and lifetime; video duration includes the extended fade. Large circles
+  can start partly beyond the right edge.
+
 ### Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-o` | (required for rendering) | Output mp4 path |
 | `--info` | false | Print MIDI information and exit without rendering |
+| `--animation` | default | Animation type: `default` or `right-motion` |
 | `--seed` | 1 | RNG seed for circle placement; same input + same seed → byte-identical video |
 | `--background` | black | Background fill: `black` or `white` (flips only the background) |
 | `--lead-in` | 0.5 | Seconds of video before the first note event |

@@ -1,11 +1,13 @@
 package render_test
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"testing"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 )
 
@@ -234,5 +236,54 @@ func TestScene_VideoEnd(t *testing.T) {
 	}
 	if got := render.NewScene(nil, black, nil).VideoEnd(); got != 0 {
 		t.Errorf("VideoEnd of empty scene = %v, want 0", got)
+	}
+}
+
+// Motion follows song beats across a tempo change, keeps Y fixed, and
+// continues alongside growth during the fade. Seeking does not mutate positions.
+func TestScene_RightMotion(t *testing.T) {
+	beatsAt := func(d time.Duration) float64 {
+		if d <= 2*time.Second {
+			return 2 * d.Seconds()
+		}
+		return 4 + (d - 2*time.Second).Seconds()
+	}
+	c := render.Circle{
+		Animation: animation.RightMotion,
+		X:         2432, Y: 720, R: 10, C: red,
+		Lifecycle: render.Lifecycle{Start: time.Second, End: 2 * time.Second, Fade: 3 * time.Second, StartBeat: 2, EndBeat: 4},
+	}
+	scene := render.NewScene([]render.Circle{c}, black, beatsAt)
+	if got := rgbaAt(scene.Frame(59), 2432, 720); got != black {
+		t.Fatalf("circle appeared before birth: %v", got)
+	}
+	for _, tc := range []struct{ frame, x, radius int }{
+		{60, 2432, 10},  // birth at beat 2
+		{90, 2112, 15},  // one beat later
+		{120, 1792, 20}, // NoteOff, tempo slows from 120 to 60 BPM
+		{180, 1472, 25}, // one slow beat, during fade
+		{240, 1152, 30}, // still moving and growing through fade
+	} {
+		img := scene.Frame(tc.frame)
+		left, right := render.Width, -1
+		for x := 0; x < render.Width; x++ {
+			if rgbaAt(img, x, 720) != black {
+				left, right = min(left, x), max(right, x)
+			}
+		}
+		if left != tc.x-tc.radius || right != tc.x+tc.radius {
+			t.Errorf("frame %d: bounds %d..%d, want %d..%d", tc.frame, left, right, tc.x-tc.radius, tc.x+tc.radius)
+		}
+	}
+	before := scene.Frame(60)
+	scene.Frame(240)
+	if !bytes.Equal(before.Pix, scene.Frame(60).Pix) {
+		t.Error("frame rendering accumulated motion instead of evaluating from birth")
+	}
+	if got := scene.VideoEnd(); got != 5*time.Second {
+		t.Errorf("motion changed video duration: %v", got)
+	}
+	if got := rgbaAt(scene.Frame(300), 832, 720); got != black {
+		t.Errorf("circle still visible after fade: %v", got)
 	}
 }

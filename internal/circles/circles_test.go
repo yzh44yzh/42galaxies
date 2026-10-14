@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
@@ -75,7 +76,7 @@ func TestPlace(t *testing.T) {
 		{Lifecycle: timeline.Lifecycle{Start: 0}, Key: 60, Vel: 64},                        // C5
 		{Lifecycle: timeline.Lifecycle{Start: 500 * time.Millisecond}, Key: 67, Vel: 1},    // G5
 	}
-	got := circles.Place(notes, 1, 500*time.Millisecond)
+	got := circles.Place(notes, 1, 500*time.Millisecond, animation.Default)
 	want := []render.Circle{
 		{Lifecycle: render.Lifecycle{Start: 2000 * time.Millisecond}, R: 360, C: color.RGBA{255, 38, 38, 255}},
 		{Lifecycle: render.Lifecycle{Start: 500 * time.Millisecond}, R: 196.29921259842519, C: color.RGBA{255, 38, 38, 255}},
@@ -108,7 +109,7 @@ func TestPlace_LifecycleFields(t *testing.T) {
 		},
 		Key: 60, Vel: 64,
 	}}
-	got := circles.Place(notes, 1, 500*time.Millisecond)
+	got := circles.Place(notes, 1, 500*time.Millisecond, animation.Default)
 	if len(got) != 1 {
 		t.Fatalf("Place returned %d circles, want 1", len(got))
 	}
@@ -133,12 +134,12 @@ func TestPlace_SeededReproducibility(t *testing.T) {
 	for i := range notes {
 		notes[i] = timeline.Note{Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * 100 * time.Millisecond}, Key: uint8(60 + i), Vel: uint8(30 + 4*i)}
 	}
-	a := circles.Place(notes, 42, 0)
-	b := circles.Place(notes, 42, 0)
+	a := circles.Place(notes, 42, 0, animation.Default)
+	b := circles.Place(notes, 42, 0, animation.Default)
 	if !reflect.DeepEqual(a, b) {
 		t.Error("same seed produced different layouts")
 	}
-	c := circles.Place(notes, 43, 0)
+	c := circles.Place(notes, 43, 0, animation.Default)
 	if reflect.DeepEqual(a, c) {
 		t.Error("different seeds produced identical layouts")
 	}
@@ -151,7 +152,7 @@ func TestPlace_FullyInFrameAtBirth(t *testing.T) {
 		notes[i] = timeline.Note{Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * 10 * time.Millisecond}, Key: uint8(i), Vel: uint8(1 + i%127)}
 	}
 	for seed := int64(0); seed < 8; seed++ {
-		for _, c := range circles.Place(notes, seed, 0) {
+		for _, c := range circles.Place(notes, seed, 0, animation.Default) {
 			if c.X < c.R || c.X > float64(render.Width)-c.R || c.Y < c.R || c.Y > float64(render.Height)-c.R {
 				t.Errorf("seed %d: circle at (%v,%v) r=%v not fully in %dx%d frame",
 					seed, c.X, c.Y, c.R, render.Width, render.Height)
@@ -172,8 +173,8 @@ func TestPlace_ChannelBands(t *testing.T) {
 					Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * time.Minute}}
 			}
 			for seed := int64(0); seed < 8; seed++ {
-				got := circles.Place(notes, seed, 0)
-				if !reflect.DeepEqual(got, circles.Place(notes, seed, 0)) {
+				got := circles.Place(notes, seed, 0, animation.Default)
+				if !reflect.DeepEqual(got, circles.Place(notes, seed, 0, animation.Default)) {
 					t.Fatal("channel layout is not deterministic")
 				}
 				for i, c := range got {
@@ -196,11 +197,11 @@ func TestPlace_UnusedChannelsDoNotLeaveGaps(t *testing.T) {
 		{Channel: 9, Key: 60, Vel: 127}, // channel 10 goes below channel 3
 		{Channel: 2, Key: 60, Vel: 127},
 	}
-	cs := circles.Place(notes, 1, 0)
+	cs := circles.Place(notes, 1, 0, animation.Default)
 	if cs[0].Y-cs[0].R < 720 || cs[1].Y+cs[1].R > 720 || cs[0].R != 180 || cs[1].R != 180 {
 		t.Fatalf("expected two filled bands in channel order, got %+v", cs)
 	}
-	if got := circles.Place(nil, 1, 0); len(got) != 0 {
+	if got := circles.Place(nil, 1, 0, animation.Default); len(got) != 0 {
 		t.Errorf("empty notes spawned circles: %+v", got)
 	}
 }
@@ -210,7 +211,7 @@ func TestPlace_GrowthExtendsIntoNeighboringBand(t *testing.T) {
 		{Channel: 2, Key: 60, Vel: 127, Lifecycle: timeline.Lifecycle{End: time.Second, Fade: 1500 * time.Millisecond}},
 		{Channel: 9, Key: 66, Vel: 127},
 	}
-	cs := circles.Place(notes, 1, 0)
+	cs := circles.Place(notes, 1, 0, animation.Default)
 	// Isolate the upper circle so the lower circle cannot color this pixel.
 	scene := render.NewScene(cs[:1], color.RGBA{A: 255}, func(d time.Duration) float64 { return 2 * d.Seconds() })
 	x, y := int(math.Round(cs[0].X)), 730 // just inside the lower band
@@ -219,5 +220,27 @@ func TestPlace_GrowthExtendsIntoNeighboringBand(t *testing.T) {
 	}
 	if p := scene.Frame(90).RGBAAt(x, y); p.R == 0 {
 		t.Error("growing upper circle was clipped at its band boundary")
+	}
+}
+
+func TestPlace_RightMotion(t *testing.T) {
+	notes := []timeline.Note{
+		{Channel: 9, Key: 60, Vel: 127},
+		{Channel: 2, Key: 66, Vel: 64},
+	}
+	for seed := int64(0); seed < 8; seed++ {
+		moving := circles.Place(notes, seed, time.Second, animation.RightMotion)
+		stationary := circles.Place(notes, seed, time.Second, animation.Default)
+		for i, c := range moving {
+			if c.Animation != animation.RightMotion || c.X != 0.95*float64(render.Width) {
+				t.Errorf("right-motion circle has incorrect type or birth X: %+v", c)
+			}
+			if c.Y != stationary[i].Y || c.R != stationary[i].R || c.C != stationary[i].C || c.Lifecycle != stationary[i].Lifecycle {
+				t.Errorf("animation changed Y, radius, color, or lifecycle: %+v vs %+v", c, stationary[i])
+			}
+		}
+		if !reflect.DeepEqual(moving, circles.Place(notes, seed, time.Second, animation.RightMotion)) {
+			t.Fatal("right-motion placement is not deterministic")
+		}
 	}
 }

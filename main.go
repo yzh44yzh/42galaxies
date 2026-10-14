@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
@@ -29,11 +30,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output mp4 path (required unless --info)")
 	infoOnly := fs.Bool("info", false, "show MIDI information without rendering")
+	animationName := fs.String("animation", "default", "animation type: default|right-motion")
 	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
 		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--lead-in 0.5]")
 		fs.PrintDefaults()
 	}
@@ -60,6 +62,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return fmt.Errorf("missing required -o output path")
 	}
+	animationType, err := animation.Parse(*animationName)
+	if err != nil {
+		return err
+	}
 	var bg color.RGBA
 	switch *background {
 	case "black":
@@ -83,8 +89,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	tl.SustainAtLeast(animationType.MinimumSustainBeats())
 	leadInDur := time.Duration(*leadIn * float64(time.Second))
-	cs := circles.Place(tl.Notes, *seed, leadInDur)
+	cs := circles.Place(tl.Notes, *seed, leadInDur, animationType)
 	// The scene's growth clock runs on song beats: video time minus lead-in
 	// through the inverse tempo map.
 	beatsAt := func(vt time.Duration) float64 { return tl.BeatsAt(vt - leadInDur) }

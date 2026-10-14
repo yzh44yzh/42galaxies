@@ -5,7 +5,7 @@ A CLI tool that generates video animation perfectly in sync with a music track. 
 ## Language
 
 **Circle**:
-The single visual entity of the PoC. Born on a note's `NoteOn` at its target radius, grows in sync with the tempo through sustain and fade, fades after `NoteOff`, and is removed when fully transparent.
+The single visual entity of the PoC. Born on a note's `NoteOn` at its target radius, grows in sync with the tempo through sustain and fade, fades after its effective sustain ends, and is removed when fully transparent.
 _Avoid_: bubble, blob, shape
 
 **Target radius**:
@@ -27,7 +27,10 @@ A fixed span of video time before the first note event.
 A note with no `NoteOff` before the end of its track. Its `NoteOff` is taken at that track's end-of-track: it sustains and grows like any long note, then fades. (`NoteOn` with velocity 0 is not a hanging note — it *is* a `NoteOff`, handled at the parsing layer.)
 
 **Fade**:
-The transparency ramp a circle undergoes after `NoteOff`: from 80% opacity to fully transparent over exactly three beats through the tempo map. The circle continues growing during the fade.
+The transparency ramp a circle undergoes after its effective sustain ends: from 80% opacity to fully transparent over exactly three beats through the tempo map. The circle continues growing during the fade. For `default`, sustain ends at `NoteOff` (subject to the minimum note duration). For `right-motion`, it ends after both `NoteOff` and the center reaching the left edge.
 
 **Channel band**:
-A fixed horizontal region assigned to a MIDI channel containing notes. Bands have equal height and follow channel-number order from top to bottom. Circles start inside their channel’s band and may grow into neighboring bands.
+A fixed horizontal region assigned to a MIDI channel containing notes. Bands have equal height and follow channel-number order from top to bottom. Circles start vertically inside their channel’s band and may grow into neighboring bands.
+
+**Animation type**:
+The placement and motion style selected for the whole video. `default` grows circles in place at random positions. `right-motion` starts circles near the right edge and moves them left together as they grow, giving the impression of a camera traveling right.

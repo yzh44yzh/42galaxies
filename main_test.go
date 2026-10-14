@@ -16,6 +16,7 @@ func TestRun_UsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"no input file":      {"-o", "out.mp4"},
 		"missing output":     {"song.mid"},
+		"unknown animation":  {"song.mid", "-o", "out.mp4", "--animation", "left-motion"},
 		"unknown background": {"song.mid", "-o", "out.mp4", "--background", "blue"},
 		"negative lead-in":   {"song.mid", "-o", "out.mp4", "--lead-in", "-1"},
 	} {
@@ -150,5 +151,23 @@ func TestRun_EncoderFinalizationFailure(t *testing.T) {
 	}
 	if !strings.HasSuffix(stdout.String(), "\rRendering: 99%\n") || strings.Contains(stdout.String(), "Rendering: 100%") {
 		t.Errorf("invalid progress after failed finalization: %q", stdout.String())
+	}
+}
+
+func TestRun_InfoReportsExtendedRightMotionDuration(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // info does not require an encoder
+	mid := filepath.Join(t.TempDir(), "short.mid")
+	data := miditest.SMF(0, 480, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 100)), miditest.E(480, miditest.NoteOff(60)), miditest.E(0, miditest.EOT),
+	))
+	if err := os.WriteFile(mid, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{mid, "--info", "--animation", "right-motion"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "MIDI duration: 500ms\nVideo duration: 5.8s") {
+		t.Errorf("incorrect right-motion durations: %s", out.String())
 	}
 }

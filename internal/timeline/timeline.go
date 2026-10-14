@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"time"
 
@@ -26,10 +27,10 @@ const (
 )
 
 // Lifecycle is a note's full lifecycle span (spec §3, §5): wall-clock
-// NoteOn/NoteOff from the tempo map, the fade-out after NoteOff (three beats
+// NoteOn/effective sustain end from the tempo map, the fade-out (three beats
 // through the tempo map), and the beat-domain growth span.
 type Lifecycle struct {
-	Start, End time.Duration // wall-clock NoteOn/NoteOff
+	Start, End time.Duration // wall-clock NoteOn/effective sustain end
 	Fade       time.Duration // fade-out: three beats through the tempo map
 	// StartBeat/EndBeat are the span in beats (ticks/TPQN),
 	// tempo-independent: growth through sustain and fade is measured in beats.
@@ -187,6 +188,32 @@ func Read(r io.Reader) (*Timeline, error) {
 		})
 	}
 	return tl, nil
+}
+
+// SustainAtLeast extends each note's visual sustain to at least beats from
+// its birth, preserving longer notes. It recomputes the three-beat fade through
+// the full tempo map and extends the lookup range for motion/growth in the tail.
+// Info continues to describe the original MIDI events. Minimums are rounded up
+// to MIDI ticks so fading never starts before the requested beat.
+func (t *Timeline) SustainAtLeast(beats float64) {
+	if beats <= 0 {
+		return
+	}
+	minTicks := int64(math.Ceil(beats * float64(t.tpqn)))
+	for i := range t.Notes {
+		n := &t.Notes[i]
+		startTick := int64(math.Round(n.StartBeat * float64(t.tpqn)))
+		endTick := int64(math.Round(n.EndBeat * float64(t.tpqn)))
+		if endTick >= startTick+minTicks {
+			continue
+		}
+		endTick = startTick + minTicks
+		fadeEndTick := endTick + int64(fadeBeats*float64(t.tpqn))
+		n.EndBeat = float64(endTick) / float64(t.tpqn)
+		n.End = midiTime(t.smf, endTick)
+		n.Fade = midiTime(t.smf, fadeEndTick) - n.End
+		t.beatsSearchHiTick = max(t.beatsSearchHiTick, fadeEndTick)
+	}
 }
 
 // BeatsAt inverts the tempo map: the number of beats (ticks/TPQN) elapsed at

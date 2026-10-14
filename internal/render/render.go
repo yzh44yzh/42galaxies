@@ -15,6 +15,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/yzh44yzh/42galaxies/internal/animation"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
@@ -53,13 +54,14 @@ type Lifecycle = timeline.Lifecycle
 // frame-quantized at render time: the circle first appears on the frame
 // nearest to Start.
 type Circle struct {
-	X, Y float64    // center, pixels
-	R    float64    // target radius (radius at birth), pixels
-	C    color.RGBA // fill color, opaque
+	Animation animation.Type // placement and motion policy
+	X, Y      float64        // center, pixels
+	R         float64        // target radius (radius at birth), pixels
+	C         color.RGBA     // fill color, opaque
 	// Lifecycle on the video timeline (lead-in included): birth at Start,
-	// NoteOff at End (fade starts), fade 0.8→0 over Fade;
+	// Effective sustain ends at End (fade starts), fade 0.8→0 over Fade;
 	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
-	// the song beats (ticks/TPQN) at NoteOn/NoteOff: the growth domain.
+	// the song beats (ticks/TPQN) at birth/effective sustain end.
 	// Growth at time t follows the beats elapsed since StartBeat,
 	// including beats during the fade (spec §5).
 	Lifecycle
@@ -72,21 +74,25 @@ const growthPerBeat = 0.5
 // initialOpacity lets underlying circles show through from birth (spec §5).
 const initialOpacity = 0.8
 
+// Larger, longer-lived circles must not retain every radius stamp indefinitely.
+const maxMaskCacheBytes = 64 << 20
+
 // Scene is a set of circles over a solid background, drawn frame by frame
 // (spec §7-8).
 type Scene struct {
-	circles []Circle
-	birth   []int // birth frame per circle, parallel to circles
-	bg      color.RGBA
-	masks   map[int]*image.Alpha // radius quantized to 1px → stamp mask
-	beatsAt func(time.Duration) float64
+	circles   []Circle
+	birth     []int // birth frame per circle, parallel to circles
+	bg        color.RGBA
+	masks     map[int]*image.Alpha // radius quantized to 1px → stamp mask
+	beatsAt   func(time.Duration) float64
+	maskBytes int
 }
 
 // NewScene returns a Scene drawing circles over bg. The scene owns the
 // birth-order invariant: it stably sorts a copy of circles by birth time,
 // so later-born circles composite on top (painter's order, spec §7).
 // beatsAt maps video time to song beats (the inverse tempo map) and drives
-// growth; nil means no growth (circles hold target radius).
+// growth and motion; nil means neither growth nor motion.
 func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float64) *Scene {
 	cs := make([]Circle, len(circles))
 	copy(cs, circles)
@@ -135,13 +141,18 @@ func (s *Scene) Frame(f int) *image.RGBA {
 		if alpha <= 0 {
 			continue // fully faded: removed (spec §5)
 		}
+		if c.Animation == animation.RightMotion {
+			// Evaluate from birth on each frame, including through the fade.
+			// All circles travel one screen width every eight song beats.
+			c.X -= float64(Width) * max(beats-c.StartBeat, 0) / animation.RightMotionBeatsAcross
+		}
 		s.stamp(img, c, r, alpha)
 	}
 	return img
 }
 
 // state evaluates growth of +50% of target radius per beat through sustain
-// and fade, with a linear alpha ramp 0.8→0 after NoteOff (spec §5).
+// and fade, with a linear alpha ramp 0.8→0 after sustain (spec §5).
 // beats is the song time in beats.
 func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
 	b := max(beats, c.StartBeat)
@@ -213,7 +224,14 @@ func (s *Scene) mask(qr int) *image.Alpha {
 			m.SetAlpha(x, y, color.Alpha{A: uint8(math.Round(cov * 255))})
 		}
 	}
-	s.masks[qr] = m
+	if len(m.Pix) <= maxMaskCacheBytes {
+		if s.maskBytes+len(m.Pix) > maxMaskCacheBytes {
+			clear(s.masks)
+			s.maskBytes = 0
+		}
+		s.masks[qr] = m
+		s.maskBytes += len(m.Pix)
+	}
 	return m
 }
 
