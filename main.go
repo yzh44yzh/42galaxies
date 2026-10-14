@@ -18,21 +18,23 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stderr); err != nil {
+	if err := run(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "42galaxies: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string, stderr io.Writer) error {
+func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("42galaxies", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	out := fs.String("o", "", "output mp4 path (required)")
+	out := fs.String("o", "", "output mp4 path (required unless --info)")
+	infoOnly := fs.Bool("info", false, "show MIDI information without rendering")
 	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--lead-in 0.5]")
 		fs.PrintDefaults()
 	}
 	// The usage line puts the input file before the flags, but stdlib flag
@@ -54,7 +56,7 @@ func run(args []string, stderr io.Writer) error {
 		fs.Usage()
 		return fmt.Errorf("want exactly one input MIDI file, got %d", len(inputs))
 	}
-	if *out == "" {
+	if *out == "" && !*infoOnly {
 		fs.Usage()
 		return fmt.Errorf("missing required -o output path")
 	}
@@ -96,6 +98,13 @@ func run(args []string, stderr io.Writer) error {
 	frames := render.FrameCount(length)
 	if frames == 0 {
 		frames = 1 // degenerate input (no notes, no lead-in)
+	}
+	videoDuration := time.Duration(frames) * time.Second / render.FPS
+	if err := tl.Info.Write(stdout, inputs[0], videoDuration); err != nil {
+		return fmt.Errorf("writing MIDI info: %w", err)
+	}
+	if *infoOnly {
+		return nil
 	}
 	return render.Encode(*out, frames, scene)
 }

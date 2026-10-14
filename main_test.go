@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,7 @@ func TestRun_UsageErrors(t *testing.T) {
 		"unknown background": {"song.mid", "-o", "out.mp4", "--background", "blue"},
 		"negative lead-in":   {"song.mid", "-o", "out.mp4", "--lead-in", "-1"},
 	} {
-		if err := run(args, io.Discard); err == nil {
+		if err := run(args, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s: run(%v) = nil, want error", name, args)
 		}
 	}
@@ -30,7 +31,7 @@ func TestRun_InputErrors(t *testing.T) {
 	out := filepath.Join(dir, "out.mp4")
 
 	t.Run("missing file", func(t *testing.T) {
-		err := run([]string{filepath.Join(dir, "nope.mid"), "-o", out}, io.Discard)
+		err := run([]string{filepath.Join(dir, "nope.mid"), "-o", out}, io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "nope.mid") {
 			t.Errorf("run error = %v, want it to name the missing file", err)
 		}
@@ -39,7 +40,7 @@ func TestRun_InputErrors(t *testing.T) {
 	t.Run("not a MIDI file", func(t *testing.T) {
 		bad := filepath.Join(dir, "bad.mid")
 		os.WriteFile(bad, []byte("definitely not midi"), 0o644)
-		if err := run([]string{bad, "-o", out}, io.Discard); err == nil {
+		if err := run([]string{bad, "-o", out}, io.Discard, io.Discard); err == nil {
 			t.Error("run = nil, want error for garbage input")
 		}
 	})
@@ -52,9 +53,73 @@ func TestRun_InputErrors(t *testing.T) {
 			miditest.E(0, miditest.EOT),
 		))
 		os.WriteFile(smpte, data, 0o644)
-		err := run([]string{smpte, "-o", out}, io.Discard)
+		err := run([]string{smpte, "-o", out}, io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "SMPTE") {
 			t.Errorf("run error = %v, want a clear SMPTE rejection", err)
 		}
 	})
+}
+
+// The summary is available before encoding, even when ffmpeg cannot run.
+func TestRun_PrintsInfoBeforeEncoding(t *testing.T) {
+	dir := t.TempDir()
+	mid := filepath.Join(dir, "short.mid")
+	data := miditest.SMF(0, 480, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	if err := os.WriteFile(mid, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir) // no encoder: tests reporting order without rendering
+	var stdout, stderr bytes.Buffer
+	err := run([]string{mid, "-o", filepath.Join(dir, "out.mp4")}, &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), "ffmpeg") {
+		t.Fatalf("want encoder failure, got %v", err)
+	}
+	for _, want := range []string{"MIDI: " + mid, "MIDI duration: 500ms", "Video duration: 2.5s", "Channels with notes: 1"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("missing %q in stdout: %s", want, stdout.String())
+		}
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("summary leaked to stderr: %s", stderr.String())
+	}
+}
+
+func TestRun_InfoOnly(t *testing.T) {
+	dir := t.TempDir()
+	mid := filepath.Join(dir, "short.mid")
+	output := filepath.Join(dir, "untouched.mp4")
+	data := miditest.SMF(0, 480, miditest.Track(
+		miditest.E(0, miditest.NoteOn(60, 100)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	if err := os.WriteFile(mid, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir) // info must succeed without ffmpeg installed
+	for _, args := range [][]string{
+		{mid, "--info"},
+		{"--info", mid},
+		{mid, "--info", "-o", output},
+	} {
+		var stdout, stderr bytes.Buffer
+		if err := run(args, &stdout, &stderr); err != nil {
+			t.Fatalf("run(%v): %v", args, err)
+		}
+		for _, want := range []string{"MIDI: " + mid, "MIDI duration: 500ms", "Video duration: 2.5s", "Channels with notes: 1"} {
+			if !strings.Contains(stdout.String(), want) {
+				t.Errorf("missing %q in stdout: %s", want, stdout.String())
+			}
+		}
+		if stderr.Len() != 0 {
+			t.Errorf("unexpected stderr: %s", stderr.String())
+		}
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Errorf("info mode touched output: %v", err)
+	}
 }

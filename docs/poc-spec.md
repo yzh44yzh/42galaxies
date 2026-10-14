@@ -8,6 +8,7 @@ A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated cir
 
 ```
 42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid --info [--lead-in 0.5]
 ```
 
 No config file, no subcommands. Defaults: `--seed 1`, `--background black`, `--lead-in 0.5`.
@@ -73,6 +74,19 @@ Circles overlap freely and composite with **plain source-over alpha**, later-bor
 ## 9. Output parameters
 
 h264 video, mp4 container, **no audio track**, 2560×1440, 60 fps.
+
+Before encoding, print MIDI information to stdout: original file duration (last
+MIDI event through the tempo map), planned video duration (including lead-in,
+fade, and frame rounding), initial BPM (label the 120 BPM default when implicit),
+BPM range for changing tempo, number of actual tempo changes, MIDI format, track
+count, ticks per quarter note, count of channels containing notes, note count,
+pitch range in MIDI note numbers, declared time signatures, and track names.
+`--info` prints this same summary and exits before encoding, without requiring
+`-o` or `ffmpeg`. Video duration remains the planned duration for the selected lead-in.
+Include one line per channel with notes, pitch range, explicit instrument
+metadata where attributable, and chronological program changes (0–127, with GM
+names labeled as such). Display channels as 1–16; channel 10 is labeled as the
+GM percussion channel. Do not infer instruments when metadata is absent.
 
 ## 10. Acceptance
 

@@ -163,7 +163,7 @@ func renderFixture(t *testing.T, dir, name string, data []byte, args ...string) 
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, name+".mp4")
-	if err := run(append([]string{mid, "-o", out}, args...), io.Discard); err != nil {
+	if err := run(append([]string{mid, "-o", out}, args...), io.Discard, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	return out
@@ -560,7 +560,7 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 
 	const wantFrames = 4030
 	out := filepath.Join(t.TempDir(), "pantera.mp4")
-	if err := run([]string{"samples/pantera_rosa.mid", "-o", out}, io.Discard); err != nil {
+	if err := run([]string{"samples/pantera_rosa.mid", "-o", out}, io.Discard, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if got := frameCount(t, out); got != wantFrames {

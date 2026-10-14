@@ -6,22 +6,35 @@ A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated cir
 
 ```
 42galaxies input.mid -o out.mp4 [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid --info [--lead-in 0.5]
 ```
 
 Output: silent h264 mp4, 2560×1440 @ 60 fps. SMPTE-timebase MIDI files are rejected (PoC limitation).
+
+Before rendering, the CLI prints a readable MIDI summary to stdout: initial tempo,
+BPM range and change count, original MIDI duration, planned video duration,
+format, tracks, ticks per quarter note, note count, pitch range, and declared
+time signatures. Each channel containing notes gets a line with its note count,
+pitch range, instrument metadata, and program changes. Channel numbers are 1–16;
+program numbers are 0–127. Program names are labeled GM because their meaning
+depends on the sound bank. Errors and usage remain on stderr.
+
+`--info` prints the same summary and exits without rendering. It needs neither
+`-o` nor `ffmpeg`; video duration is the planned duration for the selected lead-in.
 
 ### Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-o` | (required) | Output mp4 path |
+| `-o` | (required for rendering) | Output mp4 path |
+| `--info` | false | Print MIDI information and exit without rendering |
 | `--seed` | 1 | RNG seed for circle placement; same input + same seed → byte-identical video |
 | `--background` | black | Background fill: `black` or `white` (flips only the background) |
 | `--lead-in` | 0.5 | Seconds of video before the first note event |
 
 ### Requirements
 
-- `ffmpeg` on `PATH` (frames are piped to it for encoding)
+- `ffmpeg` on `PATH` for rendering (not needed with `--info`)
 
 ## Development
 

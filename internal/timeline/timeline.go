@@ -18,7 +18,7 @@ import (
 var ErrSMPTE = errors.New("SMPTE-timebase MIDI files are not supported")
 
 // Tunable note spans (spec §3, §5): a note sustains at least minNoteBeats
-// (its NoteOff is pushed back if earlier), and its fade lasts fadeBeats at
+// (its NoteOff is pushed back if earlier), and its fade lasts fadeBeats through
 // the full tempo map.
 const (
 	minNoteBeats = 0.5
@@ -57,6 +57,7 @@ type Note struct {
 // time) and the tempo map needed to convert wall-clock time back to beats.
 type Timeline struct {
 	Notes []Note
+	Info  Info // original file metadata, unaffected by animation timing
 
 	smf               *smf.SMF
 	tpqn              int64
@@ -163,6 +164,7 @@ func Read(r io.Reader) (*Timeline, error) {
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 
 	tl := &Timeline{
+		Info: inspect(f, tpqn),
 		smf:  f,
 		tpqn: tpqn,
 		// BeatsAt is queried up to the last fade-out, at (maxEnd+fadeBeats).
