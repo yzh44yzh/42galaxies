@@ -5,7 +5,7 @@ A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated cir
 ## Usage
 
 ```
-42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
 42galaxies input.mid --info [--lead-in 0.5]
 ```
 
@@ -27,8 +27,8 @@ Rendering progress follows the summary on stdout as one updating line:
 and holds at 99% while the encoder finishes. Only successful encoding prints
 100%, followed by a newline. `--info` does not print progress.
 
-Channels containing notes occupy equal-height horizontal bands, ordered by MIDI
-channel number from top to bottom. Circles start inside their band at a size
+For `default` and `right-motion`, channels containing notes occupy equal-height
+horizontal bands, ordered by MIDI channel number from top to bottom. Circles start inside their band at a size
 scaled to its height, then grow freely into neighboring space. Bands remain
 fixed during silence and have no labels or divider lines. A single channel
 uses the full screen.
@@ -44,13 +44,21 @@ Choose an animation with `--animation`:
   motion and lifetime; video duration includes the extended fade. Large circles
   can start partly beyond the right edge.
 
+- `top-motion`: channels occupy equal-width vertical columns in channel-number
+  order from right to left. Circles start at 5% height, with seeded random X
+  inside their column, and move down one screen height every eight beats. They
+  stay at 80% opacity until both the note ends and the center reaches the bottom,
+  then fade over three beats while moving and growing. Columns stay fixed and
+  unmarked; circles can grow across them. Birth radii use the same channel-count
+  scaling as the other types.
+
 ### Flags
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-o` | (required for rendering) | Output mp4 path |
 | `--info` | false | Print MIDI information and exit without rendering |
-| `--animation` | default | Animation type: `default` or `right-motion` |
+| `--animation` | default | Animation type: `default`, `right-motion`, or `top-motion` |
 | `--seed` | 1 | RNG seed for circle placement; same input + same seed → byte-identical video |
 | `--background` | black | Background fill: `black` or `white` (flips only the background) |
 | `--lead-in` | 0.5 | Seconds of video before the first note event |

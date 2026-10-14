@@ -754,3 +754,46 @@ func TestEndToEnd_RightMotion(t *testing.T) {
 		t.Errorf("last frame did not fade out: R=%d", r)
 	}
 }
+
+func TestEndToEnd_TopMotion(t *testing.T) {
+	requireFFmpeg(t)
+	oldW, oldH := render.Width, render.Height
+	render.Width, render.Height = 640, 360
+	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
+	data := miditest.SMF(1, 480, miditest.Track(
+		miditest.E(0, miditest.Tempo(500000)),
+		miditest.E(0, miditest.NoteOn(60, 32)),
+		miditest.E(480, miditest.NoteOff(60)),
+		miditest.E(0, miditest.EOT),
+	))
+	out := renderFixture(t, t.TempDir(), "top-motion", data, "--animation", "top-motion")
+	tl, err := timeline.Read(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.TopMotion)
+	cx := int(math.Round(cs[0].X))
+	if !nearColor(decodeFrame(t, out, 30), cx, 18, onBlack(circles.PitchClassColor(0)), 16) {
+		t.Error("circle did not enter at 5% of height")
+	}
+	// Three beats after birth: Y=18+3*45=153, radius≈28.3*2.5≈71.
+	moving := decodeFrame(t, out, 120)
+	top, bottom := render.Height, -1
+	for y := 0; y < render.Height; y++ {
+		if channel(moving, cx, y, 'r') > 32 {
+			top, bottom = min(top, y), max(bottom, y)
+		}
+	}
+	if !near((top+bottom)/2, 153, 4) || !near((bottom-top)/2, 71, 4) {
+		t.Errorf("vertical motion bounds %d..%d: want center153 and radius71", top, bottom)
+	}
+	if r := channel(decodeFrame(t, out, 258), cx, 320, 'r'); !near(r, 204, 16) {
+		t.Errorf("bottom-edge arrival: R=%d, want initial opacity ~204", r)
+	}
+	if r := channel(decodeFrame(t, out, 303), cx, 320, 'r'); !near(r, 102, 16) {
+		t.Errorf("fade after bottom-edge arrival: R=%d, want ~102", r)
+	}
+	if got := frameCount(t, out); got != 348 {
+		t.Errorf("top-motion video = %d frames, want348", got)
+	}
+}

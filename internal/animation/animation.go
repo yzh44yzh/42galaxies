@@ -9,19 +9,25 @@ type Type uint8
 const (
 	Default Type = iota
 	RightMotion
+	TopMotion
 )
 
-// Right-motion geometry and shared travel speed, in song beats.
+// Motion entry coordinates as fractions of the frame, and travel periods in beats.
 const (
 	RightMotionStartX      = 0.95
 	RightMotionBeatsAcross = 8.0
+	TopMotionStartY        = 0.05
+	TopMotionBeatsAcross   = 8.0
 )
 
-// MinimumSustainBeats keeps right-motion circles opaque until their centers
-// reach the left edge. Default retains the MIDI-derived sustain duration.
+// MinimumSustainBeats keeps moving circles opaque until their centers
+// reach the far edge. Default retains the MIDI-derived sustain duration.
 func (kind Type) MinimumSustainBeats() float64 {
-	if kind == RightMotion {
+	switch kind {
+	case RightMotion:
 		return RightMotionStartX * RightMotionBeatsAcross
+	case TopMotion:
+		return (1 - TopMotionStartY) * TopMotionBeatsAcross
 	}
 	return 0
 }
@@ -33,7 +39,9 @@ func Parse(name string) (Type, error) {
 		return Default, nil
 	case "right-motion":
 		return RightMotion, nil
+	case "top-motion":
+		return TopMotion, nil
 	default:
-		return Default, fmt.Errorf("invalid --animation %q: want default|right-motion", name)
+		return Default, fmt.Errorf("invalid --animation %q: want default|right-motion|top-motion", name)
 	}
 }

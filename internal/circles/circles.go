@@ -36,8 +36,10 @@ func PitchClassColor(pc uint8) color.RGBA {
 // Default uses random X fully in-frame; RightMotion fixes X at 95% of width,
 // allowing initial clipping at the right edge. Both consume the same RNG
 // draws so seed and Y positions remain consistent across animation types.
-// Active channels occupy fixed equal-height bands in channel-number order;
-// growth can extend beyond those bands. Place does
+// Default and RightMotion use fixed equal-height bands in channel-number order;
+// TopMotion uses equal-width columns in right-to-left channel order, random
+// X within column margins, and fixed Y at 5% of height. Growth can extend
+// beyond any band or column. Place does
 // NOT sort: render.NewScene owns the birth-order sort for painter's-order
 // compositing (spec §7). The RNG draws positions in the input order, so
 // pass notes in a deterministic order (timeline.Read returns them sorted by
@@ -64,16 +66,23 @@ func Place(notes []timeline.Note, seed int64, leadIn time.Duration, kind animati
 	for i, n := range notes {
 		r := TargetRadius(n.Vel, render.Height) / float64(count)
 		top := float64(bands[n.Channel]) * bandHeight
+		randomX, randomY := rng.Float64(), rng.Float64()
 		cs[i] = render.Circle{
 			Animation: kind,
 			Lifecycle: n.Lifecycle.Shifted(leadIn),
 			R:         r,
 			C:         PitchClassColor(n.Key % 12),
-			X:         r + rng.Float64()*(float64(render.Width)-2*r),
-			Y:         top + r + rng.Float64()*(bandHeight-2*r),
+			X:         r + randomX*(float64(render.Width)-2*r),
+			Y:         top + r + randomY*(bandHeight-2*r),
 		}
-		if kind == animation.RightMotion {
+		switch kind {
+		case animation.RightMotion:
 			cs[i].X = animation.RightMotionStartX * float64(render.Width)
+		case animation.TopMotion:
+			columnWidth := float64(render.Width) / float64(count)
+			left := float64(count-1-bands[n.Channel]) * columnWidth
+			cs[i].X = left + r + randomX*(columnWidth-2*r)
+			cs[i].Y = animation.TopMotionStartY * float64(render.Height)
 		}
 	}
 	return cs

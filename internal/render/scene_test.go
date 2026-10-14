@@ -287,3 +287,37 @@ func TestScene_RightMotion(t *testing.T) {
 		t.Errorf("circle still visible after fade: %v", got)
 	}
 }
+
+func TestScene_TopMotion(t *testing.T) {
+	beatsAt := func(d time.Duration) float64 {
+		if d <= 2*time.Second {
+			return 2 * d.Seconds()
+		}
+		return 4 + (d - 2*time.Second).Seconds()
+	}
+	c := render.Circle{Animation: animation.TopMotion, X: 1280, Y: 72, R: 10, C: red,
+		Lifecycle: render.Lifecycle{Start: time.Second, End: 2 * time.Second, Fade: 3 * time.Second, StartBeat: 2, EndBeat: 4}}
+	scene := render.NewScene([]render.Circle{c}, black, beatsAt)
+	for _, tc := range []struct{ frame, y, radius int }{
+		{60, 72, 10}, {90, 252, 15}, {120, 432, 20}, {180, 612, 25}, {240, 792, 30},
+	} {
+		img := scene.Frame(tc.frame)
+		top, bottom := render.Height, -1
+		for y := 0; y < render.Height; y++ {
+			if rgbaAt(img, 1280, y) != black {
+				top, bottom = min(top, y), max(bottom, y)
+			}
+		}
+		if top != tc.y-tc.radius || bottom != tc.y+tc.radius {
+			t.Errorf("frame %d vertical bounds %d..%d, want %d..%d", tc.frame, top, bottom, tc.y-tc.radius, tc.y+tc.radius)
+		}
+	}
+	birth := scene.Frame(60)
+	scene.Frame(240)
+	if !bytes.Equal(birth.Pix, scene.Frame(60).Pix) {
+		t.Error("motion accumulated when seeking")
+	}
+	if got := scene.VideoEnd(); got != 5*time.Second {
+		t.Errorf("unexpected video end: %v", got)
+	}
+}

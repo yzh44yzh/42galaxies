@@ -141,10 +141,13 @@ func (s *Scene) Frame(f int) *image.RGBA {
 		if alpha <= 0 {
 			continue // fully faded: removed (spec §5)
 		}
-		if c.Animation == animation.RightMotion {
+		switch c.Animation {
+		case animation.RightMotion:
 			// Evaluate from birth on each frame, including through the fade.
 			// All circles travel one screen width every eight song beats.
 			c.X -= float64(Width) * max(beats-c.StartBeat, 0) / animation.RightMotionBeatsAcross
+		case animation.TopMotion:
+			c.Y += float64(Height) * max(beats-c.StartBeat, 0) / animation.TopMotionBeatsAcross
 		}
 		s.stamp(img, c, r, alpha)
 	}

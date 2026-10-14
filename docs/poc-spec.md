@@ -7,7 +7,7 @@ The locked specification for the 42galaxies proof of concept. Complete enough th
 A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated circles, perfectly in sync with the music:
 
 ```
-42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
 42galaxies input.mid --info [--lead-in 0.5]
 ```
 
@@ -15,7 +15,7 @@ No config file, no subcommands. Defaults: `--animation default`, `--seed 1`, `--
 
 ## 2. Scope
 
-**In:** one MIDI file in, one video out; all notes rendered together with one horizontal band per active MIDI channel; one visual entity (the circle).
+**In:** one MIDI file in, one video out; all notes rendered together with one band or column per active MIDI channel; one visual entity (the circle).
 
 **Out** (the `idea.md` "Improving" section, each a future effort): per-channel/voice-distinct animation styles, interval/chord/harmony recognition, audio-file input, real-time input, h265.
 
@@ -44,21 +44,21 @@ A circle is born on `NoteOn` and removed when fully transparent:
 | --- | --- |
 | Birth | Appears at its **target radius** (not 0), at 80% opacity |
 | Sustain | Grows **+50% of target radius per beat** (ticks/TPQN; tempo-independent beat count), linear, unbounded. Tunable constant. |
-| `NoteOff` | Default begins fading; right-motion waits for the center to reach the left edge if needed. Growth continues at the same rate. |
+| `NoteOff` | Default begins fading; moving types wait for the center to reach the far edge if needed. Growth continues at the same rate. |
 | Fade | Alpha ramps linearly 0.8 → 0 over **exactly three beats** through the tempo map (`TimeAt(end + 3*TPQN) − TimeAt(end)`); growth continues |
 
 ## 6. Visual mapping
 
 - **Color**: pitch class (`note % 12`) → hue wheel, HSV `(pc/12, 0.85, 1.0)`. Octaves share color.
-- **Target radius**: linear map of velocity 0–127 → **30–360 px at 2560×1440**, scaled proportionally with channel band height (frame height divided by the number of channels containing notes). Tunable range.
-- **Channel bands**: channels containing notes occupy equal-height horizontal bands, ordered by MIDI channel number from top to bottom, with no gaps for unused channels. The same channel across tracks shares a band. Bands stay fixed throughout the video, including silence, and have no divider lines or labels. One active channel uses the full frame.
+- **Target radius**: linear map of velocity 0–127 → **30–360 px at 2560×1440**, scaled proportionally with frame height and divided by the number of channels containing notes, for every animation type. Tunable range.
+- **Channel bands (`default`, `right-motion`)**: channels containing notes occupy equal-height horizontal bands, ordered by MIDI channel number from top to bottom, with no gaps for unused channels. The same channel across tracks shares a band. Bands stay fixed throughout the video, including silence, and have no divider lines or labels. One active channel uses the full frame.
 - **Position (`default`)**: uniform random within the note’s channel band with margin ≥ target radius (fully inside the band **at birth**), from a **seeded RNG** (`--seed`, default 1 → reproducible runs). Grown circles may extend into neighboring bands and clip at the frame edges; no band clipping, re-positioning, or radius clamping.
 - **Background**: solid `--background` fill (black default, white optional).
 
 ### Animation types
 
 One animation type applies to the whole video, selected with
-`--animation default|right-motion` (default: `default`). Unknown types are rejected.
+`--animation default|right-motion|top-motion` (default: `default`). Unknown types are rejected.
 
 - **default**: the existing seeded random X/Y placement and stationary centers.
 - **right-motion**: every circle starts at `x = 0.95 × frameWidth`, with the same
@@ -73,6 +73,18 @@ One animation type applies to the whole video, selected with
   minimum sustain up to MIDI ticks, preserving longer notes. Video duration and
   the inverse tempo lookup include the extended tail. Frame clipping and
   painter's order remain the same. No wraparound.
+
+- **top-motion**: active channels occupy equal-width vertical columns ordered by
+  channel number from right to left, without gaps for unused channels. Columns
+  stay fixed during silence and have no separators or labels. At birth, X is
+  seeded random within the column with radius margins; Y is `0.05 × frameHeight`.
+  Radius scaling is identical to the other types, including single-channel size.
+  For `b` beats since birth, `y = 0.05 × frameHeight + frameHeight × max(b, 0) / 8`;
+  X stays fixed. Motion follows the tempo map, including through fade. Sustain
+  ends after both NoteOff and center arrival at the bottom (7.6 beats after birth,
+  rounded up to MIDI ticks), then the existing three-beat fade runs. Growth can
+  cross column boundaries, and circles clip only at frame edges. Video duration
+  includes the extended tail. There is no wraparound.
 
 ## 7. Compositing
 

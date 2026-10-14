@@ -244,3 +244,37 @@ func TestPlace_RightMotion(t *testing.T) {
 		}
 	}
 }
+
+func TestPlace_TopMotionColumns(t *testing.T) {
+	for _, count := range []int{1, 2, 7, 16} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			notes := make([]timeline.Note, count*2)
+			for i := range notes {
+				notes[i] = timeline.Note{Channel: uint8(count - 1 - i%count), Key: 60, Vel: 127,
+					Lifecycle: timeline.Lifecycle{Start: time.Duration(i) * time.Minute}}
+			}
+			for seed := int64(0); seed < 8; seed++ {
+				cs := circles.Place(notes, seed, time.Second, animation.TopMotion)
+				if !reflect.DeepEqual(cs, circles.Place(notes, seed, time.Second, animation.TopMotion)) {
+					t.Fatal("top-motion positions are not deterministic")
+				}
+				for i, c := range cs {
+					width := float64(render.Width) / float64(count)
+					left := float64(count-1-int(notes[i].Channel)) * width
+					if c.X-c.R < left || c.X+c.R > left+width {
+						t.Errorf("channel %d circle X=%v radius=%v outside column %v..%v", notes[i].Channel, c.X, c.R, left, left+width)
+					}
+					if c.Animation != animation.TopMotion || c.Y != 72 || c.R != 360.0/float64(count) || c.Start != notes[i].Start+time.Second {
+						t.Errorf("unexpected top-motion circle: %+v", c)
+					}
+				}
+			}
+		})
+	}
+	// Unused MIDI channels leave no gaps: channel 3 right, channel 10 left.
+	notes := []timeline.Note{{Channel: 9, Vel: 127}, {Channel: 2, Vel: 127}}
+	cs := circles.Place(notes, 1, 0, animation.TopMotion)
+	if cs[0].X+cs[0].R > 1280 || cs[1].X-cs[1].R < 1280 {
+		t.Fatalf("channels not placed from right to left: %+v", cs)
+	}
+}

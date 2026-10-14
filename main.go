@@ -30,12 +30,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output mp4 path (required unless --info)")
 	infoOnly := fs.Bool("info", false, "show MIDI information without rendering")
-	animationName := fs.String("animation", "default", "animation type: default|right-motion")
+	animationName := fs.String("animation", "default", "animation type: default|right-motion|top-motion")
 	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--animation default|right-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
 		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--lead-in 0.5]")
 		fs.PrintDefaults()
 	}

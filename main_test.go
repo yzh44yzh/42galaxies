@@ -154,7 +154,7 @@ func TestRun_EncoderFinalizationFailure(t *testing.T) {
 	}
 }
 
-func TestRun_InfoReportsExtendedRightMotionDuration(t *testing.T) {
+func TestRun_InfoReportsExtendedMotionDuration(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // info does not require an encoder
 	mid := filepath.Join(t.TempDir(), "short.mid")
 	data := miditest.SMF(0, 480, miditest.Track(
@@ -163,11 +163,13 @@ func TestRun_InfoReportsExtendedRightMotionDuration(t *testing.T) {
 	if err := os.WriteFile(mid, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var out bytes.Buffer
-	if err := run([]string{mid, "--info", "--animation", "right-motion"}, &out, io.Discard); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out.String(), "MIDI duration: 500ms\nVideo duration: 5.8s") {
-		t.Errorf("incorrect right-motion durations: %s", out.String())
+	for _, kind := range []string{"right-motion", "top-motion"} {
+		var out bytes.Buffer
+		if err := run([]string{mid, "--info", "--animation", kind}, &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "MIDI duration: 500ms\nVideo duration: 5.8s") {
+			t.Errorf("incorrect motion durations: %s", out.String())
+		}
 	}
 }
