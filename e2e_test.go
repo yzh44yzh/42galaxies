@@ -84,6 +84,14 @@ func nearColor(img image.Image, x, y int, want color.RGBA, tol int) bool {
 		near(int(b>>8), int(want.B), tol)
 }
 
+// visibleColor is the expected 80%-opaque fill over a solid background.
+func visibleColor(c, bg color.RGBA) color.RGBA {
+	blend := func(fg, back uint8) uint8 { return uint8(math.Round(0.8*float64(fg) + 0.2*float64(back))) }
+	return color.RGBA{blend(c.R, bg.R), blend(c.G, bg.G), blend(c.B, bg.B), 255}
+}
+
+func onBlack(c color.RGBA) color.RGBA { return visibleColor(c, color.RGBA{0, 0, 0, 255}) }
+
 // channel reads one color channel ('r', 'g', 'b') of the pixel at (x, y).
 func channel(img image.Image, x, y int, ch byte) int {
 	r, g, b, _ := img.At(x, y).RGBA()
@@ -162,13 +170,13 @@ func renderFixture(t *testing.T, dir, name string, data []byte, args ...string) 
 }
 
 // A single sustained note: appears at its frame-quantized birth frame, grows
-// while sustained (+25% of target radius per beat at 120 BPM: ~44px in 0.45s
-// at velocity 100), fades linearly over one beat after NoteOff, and the video
+// while sustained (+50% of target radius per beat at 120 BPM: ~130px in 0.45s
+// at velocity 100), fades linearly over three beats after NoteOff, and the video
 // ends when the fade completes (acceptance: growth, fade, video length).
 //
 // Timeline (120 BPM, TPQN 480, note ticks 0→480): born t=0 → frame 30 with
-// the 0.5s lead-in; NoteOff t=0.5 → frame 60; fade 0.5s → gone at frame 90.
-// Video length = lead-in + fade end = 1.5s → exactly 90 frames.
+// the 0.5s lead-in; NoteOff t=0.5 → frame 60; fade 1.5s → gone at frame 150.
+// Video length = lead-in + fade end = 2.5s → exactly 150 frames.
 func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
@@ -180,8 +188,8 @@ func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	))
 	out := renderFixture(t, dir, "one", data)
 
-	if got := frameCount(t, out); got != 90 {
-		t.Errorf("video = %d frames, want 90 (0.5s lead-in + note end at 0.5s + 0.5s fade)", got)
+	if got := frameCount(t, out); got != 150 {
+		t.Errorf("video = %d frames, want 150 (0.5s lead-in + note end at 0.5s + 1.5s fade)", got)
 	}
 
 	cs := place(t, data, 1)
@@ -189,7 +197,7 @@ func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 		t.Fatalf("Place returned %d circles, want 1", len(cs))
 	}
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	want := circles.PitchClassColor(60 % 12)
+	want := onBlack(circles.PitchClassColor(60 % 12))
 
 	if nearColor(decodeFrame(t, out, 29), cx, cy, want, 16) {
 		t.Errorf("frame 29 (before birth): circle color already visible at (%d,%d)", cx, cy)
@@ -199,8 +207,8 @@ func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	}
 
 	// Growth: the circle is visibly larger mid-sustain than at birth.
-	// Birth radius 193 (velocity 100); at frame 57 (t=0.95s, 0.9 beats
-	// sustained) the radius is 193·1.225 ≈ 237.
+	// Birth radius 290 (velocity 100); at frame 57 (t=0.95s, 0.9 beats
+	// sustained) the radius is 290·1.45 ≈ 420.
 	birth := hExtent(decodeFrame(t, out, 30), cx, cy, want, 48)
 	grown := hExtent(decodeFrame(t, out, 57), cx, cy, want, 48)
 	if grown-birth < 25 {
@@ -208,31 +216,26 @@ func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	}
 
 	// Fade: the center dims monotonically through the fade span.
-	r70 := channel(decodeFrame(t, out, 70), cx, cy, 'r') // alpha 2/3
-	r75 := channel(decodeFrame(t, out, 75), cx, cy, 'r') // alpha 1/2
-	r80 := channel(decodeFrame(t, out, 80), cx, cy, 'r') // alpha 1/3
-	if !(r70 > r75+20 && r75 > r80+20) {
-		t.Errorf("fade not monotonic: R at frames 70/75/80 = %d/%d/%d, want strictly decreasing", r70, r75, r80)
+	r90 := channel(decodeFrame(t, out, 90), cx, cy, 'r')   // alpha 0.8 × 2/3
+	r105 := channel(decodeFrame(t, out, 105), cx, cy, 'r') // alpha 0.4
+	r120 := channel(decodeFrame(t, out, 120), cx, cy, 'r') // alpha 0.8 × 1/3
+	if !(r90 > r105+20 && r105 > r120+20) {
+		t.Errorf("fade not monotonic: R at frames 90/105/120 = %d/%d/%d, want strictly decreasing", r90, r105, r120)
 	}
-	if r75 < 96 || r75 > 160 {
-		t.Errorf("frame 75 mid-fade: R = %d, want ≈128 (half of 255)", r75)
+	if r105 < 86 || r105 > 118 {
+		t.Errorf("frame 105 mid-fade: R = %d, want ≈102 (40%% of 255)", r105)
 	}
 
-	// The last frame of the video is nearly faded out (alpha 1/30).
-	last := decodeFrame(t, out, 89)
+	// The last frame of the video is nearly faded out (alpha 0.8/90).
+	last := decodeFrame(t, out, 149)
 	if channel(last, cx, cy, 'r') > 32 {
 		t.Errorf("last frame: R = %d, want nearly faded out (<32)", channel(last, cx, cy, 'r'))
 	}
 }
 
-// Same note length (480 ticks) but a tempo change between the two NoteOffs:
-// the fade is one beat at the tempo current at NoteOff, so the first note
-// fades in 0.5s (120 BPM) and the second in 1.0s (60 BPM) (acceptance: fade
-// tracks the tempo at NoteOff).
-//
-// Timeline: note A ticks 0→480 at 120 BPM (end t=0.5s, gone 1.0s+lead-in →
-// frame 90); tempo change to 60 BPM at tick 960; note B ticks 960→1440 (end
-// t=2.0s, gone 3.0s+lead-in → frame 210). Video = 3.5s → 210 frames.
+// Three-beat fades follow the full tempo map: A crosses the tempo change
+// and fades for 2.5s, while B fades for 3s at 60 BPM. Including the lead-in,
+// the video ends at 5.5s (330 frames).
 func TestEndToEnd_FadeFollowsNoteOffTempo(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
@@ -247,8 +250,8 @@ func TestEndToEnd_FadeFollowsNoteOffTempo(t *testing.T) {
 	))
 	out := renderFixture(t, dir, "tempo", data)
 
-	if got := frameCount(t, out); got != 210 {
-		t.Errorf("video = %d frames, want 210 (0.5s lead-in + second fade ending 3.0s in)", got)
+	if got := frameCount(t, out); got != 330 {
+		t.Errorf("video = %d frames, want 330 (0.5s lead-in + second fade ending 5.0s in)", got)
 	}
 
 	cs := place(t, data, 1)
@@ -258,22 +261,14 @@ func TestEndToEnd_FadeFollowsNoteOffTempo(t *testing.T) {
 	ax, ay := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
 	bx, by := int(math.Round(cs[1].X)), int(math.Round(cs[1].Y))
 
-	// Equal time after each NoteOff (0.75s = 1.5 beats of fade progress at
-	// 120 BPM, 0.75 beats at 60 BPM): A is long gone, B is still at alpha
-	// 0.25.
-	frameA := decodeFrame(t, out, 105) // t=1.75s = A end + 0.75s
-	if r := channel(frameA, ax, ay, 'r'); r > 32 {
-		t.Errorf("A end + 0.75s: R = %d at A's center, want faded away (<32); A's fade is 0.5s at 120 BPM", r)
+	// A's three-beat fade crosses the tempo change and lasts 2.5s;
+	// B's lasts 3s. Sample before B's birth and after A is gone to avoid
+	// overlapping circles contaminating the center-color assertions.
+	if r := channel(decodeFrame(t, out, 75), ax, ay, 'r'); !near(r, 184, 16) {
+		t.Errorf("A end + 0.25s: R = %d, want ≈184 (90%% of initial opacity)", r)
 	}
-	frameB := decodeFrame(t, out, 195) // t=3.25s = B end + 0.75s
-	if g := channel(frameB, bx, by, 'g'); g < 40 || g > 96 {
-		t.Errorf("B end + 0.75s: G = %d at B's center, want ≈64 (alpha 0.25 of 255); B's fade is 1.0s at 60 BPM", g)
-	}
-	// Both mid-fade at the same offset: A at half its 0.5s fade is dimmer
-	// than B at the same offset into its 1.0s fade — the fade duration
-	// tracks the NoteOff tempo, not a fixed wall-clock span.
-	if aHalf, bQuarter := channel(decodeFrame(t, out, 75), ax, ay, 'r'), channel(frameB, bx, by, 'g'); aHalf <= bQuarter {
-		t.Errorf("A mid-fade R=%d should be below B at the same offset G=%d: A fades twice as fast", aHalf, bQuarter)
+	if g := channel(decodeFrame(t, out, 285), bx, by, 'g'); !near(g, 51, 16) {
+		t.Errorf("B end + 2.25s: G = %d, want ≈51 (25%% of initial opacity)", g)
 	}
 }
 
@@ -282,7 +277,7 @@ func TestEndToEnd_FadeFollowsNoteOffTempo(t *testing.T) {
 // hanging-note fixture renders to completion).
 //
 // Timeline (120 BPM, NoteOn at tick 0, end-of-track at tick 480): NoteOff
-// taken at t=0.5s → frame 60 with lead-in; gone at frame 90. Video: 90
+// taken at t=0.5s → frame 60 with lead-in; gone at frame 150. Video: 150
 // frames.
 func TestEndToEnd_HangingNote(t *testing.T) {
 	requireFFmpeg(t)
@@ -294,8 +289,8 @@ func TestEndToEnd_HangingNote(t *testing.T) {
 	))
 	out := renderFixture(t, dir, "hanging", data)
 
-	if got := frameCount(t, out); got != 90 {
-		t.Errorf("video = %d frames, want 90 (hanging note ends at end-of-track t=0.5s, then fades 0.5s)", got)
+	if got := frameCount(t, out); got != 150 {
+		t.Errorf("video = %d frames, want 150 (hanging note ends at t=0.5s, then fades 1.5s)", got)
 	}
 
 	cs := place(t, data, 1)
@@ -303,15 +298,15 @@ func TestEndToEnd_HangingNote(t *testing.T) {
 		t.Fatalf("Place returned %d circles, want 1", len(cs))
 	}
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	want := circles.PitchClassColor(60 % 12)
+	want := onBlack(circles.PitchClassColor(60 % 12))
 
 	if !nearColor(decodeFrame(t, out, 60), cx, cy, want, 16) {
-		t.Errorf("frame 60 (end-of-track): circle not at full color %v — hanging note should sustain to end-of-track", want)
+		t.Errorf("frame 60 (end-of-track): circle not at initial opacity %v — hanging note should sustain to end-of-track", want)
 	}
-	if r := channel(decodeFrame(t, out, 75), cx, cy, 'r'); r < 96 || r > 160 {
-		t.Errorf("frame 75: R = %d, want ≈128 (mid-fade after end-of-track)", r)
+	if r := channel(decodeFrame(t, out, 105), cx, cy, 'r'); r < 86 || r > 118 {
+		t.Errorf("frame 105: R = %d, want ≈102 (mid-fade after end-of-track)", r)
 	}
-	if r := channel(decodeFrame(t, out, 89), cx, cy, 'r'); r > 32 {
+	if r := channel(decodeFrame(t, out, 149), cx, cy, 'r'); r > 32 {
 		t.Errorf("last frame: R = %d, want nearly faded out (<32)", r)
 	}
 }
@@ -342,7 +337,7 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 	if !bytes.Equal(outs[0], outs[1]) {
 		t.Error("two runs with the same input and default seed produced different bytes")
 	}
-	if countColor(decodeFrame(t, filepath.Join(dir, "det0.mp4"), 60), circles.PitchClassColor(0), 16) == 0 {
+	if countColor(decodeFrame(t, filepath.Join(dir, "det0.mp4"), 60), onBlack(circles.PitchClassColor(0)), 16) == 0 {
 		t.Error("rendered video contains no circle-color pixels — circles are not being drawn")
 	}
 }
@@ -397,13 +392,13 @@ func TestEndToEnd_SeedChangesPlacement(t *testing.T) {
 		t.Fatal("fixture broken: seeds 1 and 42 place circles at nearly the same spots")
 	}
 
-	// Frame 60: both circles born and fully opaque in both renders.
+	// Frame 60: both circles born and at 80% opacity in both renders.
 	frameA, frameB := decodeFrame(t, outA, 60), decodeFrame(t, outB, 60)
 	if n := diffPixels(frameA, frameB, 32); n < 20000 {
 		t.Errorf("frames from different seeds differ in only %d px, want circle-scale movement (≥20000)", n)
 	}
 	for _, img := range []image.Image{frameA, frameB} {
-		if countColor(img, circles.PitchClassColor(0), 16) == 0 {
+		if countColor(img, onBlack(circles.PitchClassColor(0)), 16) == 0 {
 			t.Error("render contains no circle-color pixels — circles are not being drawn")
 		}
 	}
@@ -427,12 +422,12 @@ func TestEndToEnd_WhiteBackground(t *testing.T) {
 
 	cs := place(t, data, 1)
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	want := circles.PitchClassColor(60 % 12)
+	want := onBlack(circles.PitchClassColor(60 % 12))
 	blackFrame, whiteFrame := decodeFrame(t, black, 30), decodeFrame(t, white, 30)
 
-	// Identical circle geometry: the pitch-class color fills the same center
-	// pixel in both renders.
-	if !nearColor(blackFrame, cx, cy, want, 16) || !nearColor(whiteFrame, cx, cy, want, 16) {
+	// Identical circle geometry: the same center carries the 80%-opaque
+	// pitch-class color blended over each background.
+	if !nearColor(blackFrame, cx, cy, want, 16) || !nearColor(whiteFrame, cx, cy, visibleColor(circles.PitchClassColor(0), color.RGBA{255, 255, 255, 255}), 16) {
 		t.Errorf("circle center (%d,%d) is not the pitch-class color %v in both renders", cx, cy, want)
 	}
 	// Corners are outside the birth circle (fully in-frame at birth, spec §6):
@@ -465,13 +460,13 @@ func TestEndToEnd_LeadInZero(t *testing.T) {
 	))
 	out := renderFixture(t, dir, "noleadin", data, "--lead-in", "0")
 
-	// No lead-in: video = note end 0.5s + one-beat fade 0.5s = 60 frames.
-	if got := frameCount(t, out); got != 60 {
-		t.Errorf("video = %d frames, want 60 (no lead-in: note end 0.5s + 0.5s fade)", got)
+	// No lead-in: video = note end 0.5s + three-beat fade 1.5s = 120 frames.
+	if got := frameCount(t, out); got != 120 {
+		t.Errorf("video = %d frames, want 120 (no lead-in: note end 0.5s + 1.5s fade)", got)
 	}
 	cs := place(t, data, 1)
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	want := circles.PitchClassColor(60 % 12)
+	want := onBlack(circles.PitchClassColor(60 % 12))
 	if !nearColor(decodeFrame(t, out, 0), cx, cy, want, 16) {
 		t.Errorf("frame 0: the first note's circle is not at (%d,%d) in color %v — want birth at frame 0", cx, cy, want)
 	}
@@ -479,8 +474,8 @@ func TestEndToEnd_LeadInZero(t *testing.T) {
 
 // Two overlapping circles composite source-over with the later-born on top
 // (acceptance: "visible in a two-note overlapping fixture"). Seed 2 places
-// the two 240px circles with centers 279px apart — a deep full-coverage lens.
-// At frame 60 (t=1.0s) both are at full alpha: the second is just born, the
+// the two 360px circles — a deep full-coverage lens.
+// At frame 60 (t=1.0s) both are at 80% opacity: the second is just born, the
 // first is at its NoteOff instant (fade starts one frame later).
 func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 	requireFFmpeg(t)
@@ -510,11 +505,11 @@ func TestEndToEnd_LaterBornOnTop(t *testing.T) {
 	ux, uy := (c1.X-c2.X)/d, (c1.Y-c2.Y)/d
 	ox, oy := int(math.Round(c1.X+ux*(c1.R-10))), int(math.Round(c1.Y+uy*(c1.R-10)))
 
-	img := decodeFrame(t, out, 60) // both born and fully opaque
-	if !nearColor(img, mx, my, c2.C, 16) {
+	img := decodeFrame(t, out, 60) // both born and at 80% opacity
+	if !nearColor(img, mx, my, visibleColor(c2.C, onBlack(c1.C)), 16) {
 		t.Errorf("overlap (%d,%d) = pixel not near later-born color %v", mx, my, c2.C)
 	}
-	if !nearColor(img, ox, oy, c1.C, 16) {
+	if !nearColor(img, ox, oy, onBlack(c1.C), 16) {
 		t.Errorf("first-only region (%d,%d) = pixel not near earlier color %v", ox, oy, c1.C)
 	}
 }
@@ -538,7 +533,7 @@ func TestEndToEnd_Chord(t *testing.T) {
 
 	img := decodeFrame(t, out, 30)
 	for _, pc := range []uint8{0, 4, 7} {
-		if n := countColor(img, circles.PitchClassColor(pc), 16); n < 20000 {
+		if n := countColor(img, onBlack(circles.PitchClassColor(pc)), 16); n < 20000 {
 			t.Errorf("pitch class %d: only %d px of its color visible, want a substantial circle (≥20000)", pc, n)
 		}
 	}
@@ -551,8 +546,8 @@ func TestEndToEnd_Chord(t *testing.T) {
 // pantera_rosa.mid: 90 BPM, TPQN 480, 139 notes, one track ending at tick
 // 46560 (97 beats). The first NoteOn is at beat 1 (t=0.667s → frame 70 with
 // the 0.5s lead-in); the last NoteOff is at tick 46559 (t≈64.665s) with a
-// one-beat fade (0.667s), so the video is 0.5+64.665+0.667 = 65.832s →
-// ceil(3949.92) = 3950 frames.
+// three-beat fade (2s), so the video is 0.5+64.665+2 = 67.165s →
+// ceil(4029.92) = 4030 frames.
 func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	if testing.Short() {
 		t.Skip("acceptance render of the full sample")
@@ -563,13 +558,13 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	render.Width, render.Height = 640, 360
 	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
 
-	const wantFrames = 3950
+	const wantFrames = 4030
 	out := filepath.Join(t.TempDir(), "pantera.mp4")
 	if err := run([]string{"samples/pantera_rosa.mid", "-o", out}, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if got := frameCount(t, out); got != wantFrames {
-		t.Errorf("video = %d frames, want %d (0.5s lead-in + last fade ending 65.332s in)", got, wantFrames)
+		t.Errorf("video = %d frames, want %d (0.5s lead-in + last fade ending 66.665s in)", got, wantFrames)
 	}
 
 	// The first circle appears at the first note's frame (70): the frame
@@ -585,10 +580,10 @@ func TestEndToEnd_PanteraRosaSample(t *testing.T) {
 	}
 	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond)
 	cx, cy := int(math.Round(cs[0].X)), int(math.Round(cs[0].Y))
-	if nearColor(decodeFrame(t, out, 69), cx, cy, cs[0].C, 16) {
+	if nearColor(decodeFrame(t, out, 69), cx, cy, onBlack(cs[0].C), 16) {
 		t.Errorf("frame 69 (before the first note): circle color already visible at (%d,%d)", cx, cy)
 	}
-	if !nearColor(decodeFrame(t, out, 70), cx, cy, cs[0].C, 16) {
+	if !nearColor(decodeFrame(t, out, 70), cx, cy, onBlack(cs[0].C), 16) {
 		t.Errorf("frame 70 (first note): pixel (%d,%d) is not the first circle's color %v", cx, cy, cs[0].C)
 	}
 

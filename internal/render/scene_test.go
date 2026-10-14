@@ -10,13 +10,15 @@ import (
 )
 
 var (
-	black = color.RGBA{0, 0, 0, 0xFF}
-	red   = color.RGBA{255, 38, 38, 0xFF}  // pitch class 0
-	cyan  = color.RGBA{38, 255, 255, 0xFF} // pitch class 6
+	visibleRed         = color.RGBA{204, 30, 30, 255}
+	visibleCyanOverRed = color.RGBA{71, 210, 210, 255}
+	black              = color.RGBA{0, 0, 0, 0xFF}
+	red                = color.RGBA{255, 38, 38, 0xFF}  // pitch class 0
+	cyan               = color.RGBA{38, 255, 255, 0xFF} // pitch class 6
 )
 
 // sustained is the lifecycle of a note that never ends within the test: the
-// circle neither freezes nor fades.
+// circle does not fade.
 const sustained = time.Hour
 
 func rgbaAt(img *image.RGBA, x, y int) color.RGBA {
@@ -63,18 +65,18 @@ func TestScene_AppearsAtBirthFrameAndPersists(t *testing.T) {
 					tc.at, tc.wantFrame-1, got, black)
 			}
 		}
-		if got := rgbaAt(s.Frame(tc.wantFrame), 500, 500); got != red {
-			t.Errorf("At=%v frame %d (birth): center = %v, want %v", tc.at, tc.wantFrame, got, red)
+		if got := rgbaAt(s.Frame(tc.wantFrame), 500, 500); got != visibleRed {
+			t.Errorf("At=%v frame %d (birth): center = %v, want %v", tc.at, tc.wantFrame, got, visibleRed)
 		}
-		if got := rgbaAt(s.Frame(tc.wantFrame+600), 500, 500); got != red {
+		if got := rgbaAt(s.Frame(tc.wantFrame+600), 500, 500); got != visibleRed {
 			t.Errorf("At=%v frame %d (still sustained): center = %v, want %v — circles persist while the note sustains",
-				tc.at, tc.wantFrame+600, got, red)
+				tc.at, tc.wantFrame+600, got, visibleRed)
 		}
 	}
 }
 
 // Overlapping circles composite with plain source-over alpha in painter's
-// order: the later-born circle covers the earlier one in the overlap, and the
+// order: the later-born circle blends over the earlier one in the overlap, and the
 // scene sorts by birth time itself (spec §7).
 func TestScene_LaterBornOnTop(t *testing.T) {
 	first := render.Circle{X: 1000, Y: 720, R: 200, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second}}
@@ -83,16 +85,16 @@ func TestScene_LaterBornOnTop(t *testing.T) {
 	s := render.NewScene([]render.Circle{second, first}, black, nil)
 
 	// (1100, 720) is 100 px from both centers — deep inside both circles.
-	if got := rgbaAt(s.Frame(0), 1100, 720); got != red {
-		t.Errorf("before second birth: overlap = %v, want first circle %v", got, red)
+	if got := rgbaAt(s.Frame(0), 1100, 720); got != visibleRed {
+		t.Errorf("before second birth: overlap = %v, want first circle %v", got, visibleRed)
 	}
 	img := s.Frame(60)
-	if got := rgbaAt(img, 1100, 720); got != cyan {
-		t.Errorf("after second birth: overlap = %v, want later-born %v on top", got, cyan)
+	if got := rgbaAt(img, 1100, 720); got != visibleCyanOverRed {
+		t.Errorf("after second birth: overlap = %v, want later-born %v on top", got, visibleCyanOverRed)
 	}
 	// (900, 720) is inside the first circle only.
-	if got := rgbaAt(img, 900, 720); got != red {
-		t.Errorf("first-only region = %v, want %v", got, red)
+	if got := rgbaAt(img, 900, 720); got != visibleRed {
+		t.Errorf("first-only region = %v, want %v", got, visibleRed)
 	}
 }
 
@@ -102,11 +104,11 @@ func TestScene_AntialiasedRim(t *testing.T) {
 	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: sustained, Fade: time.Second}}
 	img := render.NewScene([]render.Circle{c}, black, nil).Frame(0)
 
-	if got := rgbaAt(img, 500, 500); got != red {
-		t.Errorf("center = %v, want full-coverage %v", got, red)
+	if got := rgbaAt(img, 500, 500); got != visibleRed {
+		t.Errorf("center = %v, want full-coverage %v", got, visibleRed)
 	}
-	if got := rgbaAt(img, 599, 500); got != red {
-		t.Errorf("99px from center = %v, want full-coverage %v (rim starts at r-0.75)", got, red)
+	if got := rgbaAt(img, 599, 500); got != visibleRed {
+		t.Errorf("99px from center = %v, want full-coverage %v (rim starts at r-0.75)", got, visibleRed)
 	}
 	if rim := rgbaAt(img, 600, 500); rim.R == 0 || rim.R == 255 || rim.A != 255 {
 		t.Errorf("rim pixel 100px from center = %v, want a partial blend of background and %v", rim, red)
@@ -142,9 +144,9 @@ func TestScene_RadiusQuantizedTo1px(t *testing.T) {
 	}
 }
 
-// A sustained circle grows +25% of its target radius per beat (spec §5). The
+// A sustained circle grows +50% of its target radius per beat (spec §5). The
 // scene's beatsAt maps frame time to song beats; this fake runs at 120 BPM (2
-// beats/s). Growth freezes at NoteOff even while the fade runs.
+// beats/s). Growth continues while the fade runs.
 func TestScene_Growth(t *testing.T) {
 	beatsAt := func(d time.Duration) float64 { return 2 * d.Seconds() } // 120 BPM
 	c := render.Circle{
@@ -154,13 +156,13 @@ func TestScene_Growth(t *testing.T) {
 	s := render.NewScene([]render.Circle{c}, black, beatsAt)
 	for _, tc := range []struct {
 		frame int
-		want  int // extent ≈ radius: 100 → 125 → 150 → frozen at 150
+		want  int // extent ≈ radius: 100 → 150 → 200 → 250 through fade
 	}{
 		{0, 100},   // t=0, 0 beats
-		{30, 125},  // t=0.5s, 1 beat: +25%
-		{60, 150},  // t=1.0s, 2 beats: +50%, NoteOff
-		{90, 150},  // t=1.5s, mid-fade: growth frozen at NoteOff
-		{119, 150}, // t≈1.98s, nearly faded: still frozen
+		{30, 150},  // t=0.5s, 1 beat: +50%
+		{60, 200},  // t=1.0s, 2 beats: +100%, NoteOff
+		{90, 250},  // t=1.5s, mid-fade: growth continues
+		{119, 298}, // t≈1.98s, nearly faded: still growing
 	} {
 		img := s.Frame(tc.frame)
 		if got := extent(img, 1000, 720, black); got < tc.want-1 || got > tc.want+1 {
@@ -179,20 +181,20 @@ func TestScene_NilBeatsAtMeansNoGrowth(t *testing.T) {
 	}
 }
 
-// After NoteOff the alpha ramps linearly 1 → 0 over the fade span; the circle
+// After NoteOff the alpha ramps linearly 0.8 → 0 over the fade span; the circle
 // is removed at alpha 0 (spec §5). Fade 0.5s from t=1.0s: half-faded at
 // t=1.25s, gone at t=1.5s.
 func TestScene_Fade(t *testing.T) {
 	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: 500 * time.Millisecond}}
 	s := render.NewScene([]render.Circle{c}, black, nil)
 
-	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
-		t.Errorf("at NoteOff (t=1.0s): center = %v, want still opaque %v", got, red)
+	if got := rgbaAt(s.Frame(60), 500, 500); got != visibleRed {
+		t.Errorf("at NoteOff (t=1.0s): center = %v, want initial opacity %v", got, visibleRed)
 	}
 	// Half-way through the fade the center blends half the circle color over
-	// the background: red {255,38,38} over black at alpha 0.5.
+	// the background: red {255,38,38} over black at alpha 0.4.
 	mid := rgbaAt(s.Frame(75), 500, 500)
-	want := color.RGBA{128, 19, 19, 0xFF}
+	want := color.RGBA{102, 15, 15, 0xFF}
 	for ch, d := range map[string][2]int{"R": {int(mid.R), int(want.R)}, "G": {int(mid.G), int(want.G)}, "B": {int(mid.B), int(want.B)}} {
 		if d[0] < d[1]-3 || d[0] > d[1]+3 {
 			t.Errorf("mid-fade (t=1.25s): center channel %s = %d, want %d±3 (linear alpha ramp)", ch, d[0], d[1])
@@ -211,8 +213,8 @@ func TestScene_Fade(t *testing.T) {
 func TestScene_ZeroFadeRemovedAfterEnd(t *testing.T) {
 	c := render.Circle{X: 500, Y: 500, R: 100, C: red, Lifecycle: render.Lifecycle{Start: 0, End: time.Second, Fade: 0}}
 	s := render.NewScene([]render.Circle{c}, black, nil)
-	if got := rgbaAt(s.Frame(60), 500, 500); got != red {
-		t.Errorf("at End (t=1.0s): center = %v, want %v", got, red)
+	if got := rgbaAt(s.Frame(60), 500, 500); got != visibleRed {
+		t.Errorf("at End (t=1.0s): center = %v, want %v", got, visibleRed)
 	}
 	if got := rgbaAt(s.Frame(61), 500, 500); got != black {
 		t.Errorf("after End with zero fade: center = %v, want background %v", got, black)

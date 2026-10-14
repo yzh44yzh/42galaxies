@@ -13,10 +13,10 @@ import (
 )
 
 // TargetRadius maps a note's velocity (0–127) to the circle's radius at
-// birth: 20–240 px at 2560×1440, scaled proportionally with frame height
+// birth: 30–360 px at 2560×1440, scaled proportionally with frame height
 // (spec §6).
 func TargetRadius(vel uint8, frameHeight int) float64 {
-	const minR, maxR = 20.0, 240.0
+	const minR, maxR = 30.0, 360.0
 	return (minR + (maxR-minR)*float64(vel)/127.0) * float64(frameHeight) / 1440.0
 }
 

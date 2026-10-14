@@ -41,15 +41,15 @@ A circle is born on `NoteOn` and removed when fully transparent:
 
 | Phase | Rule |
 | --- | --- |
-| Birth | Appears at its **target radius** (not 0), fully opaque |
-| Sustain | Grows **+25% of target radius per beat** (ticks/TPQN; tempo-independent beat count), linear, unbounded. Tunable constant. |
-| `NoteOff` | Growth freezes at the radius reached |
-| Fade | Alpha ramps linearly 1 → 0 over **exactly one beat** at the tempo current at `NoteOff` (`TimeAt(end + TPQN) − TimeAt(end)`) |
+| Birth | Appears at its **target radius** (not 0), at 80% opacity |
+| Sustain | Grows **+50% of target radius per beat** (ticks/TPQN; tempo-independent beat count), linear, unbounded. Tunable constant. |
+| `NoteOff` | Fade begins; growth continues at the same rate |
+| Fade | Alpha ramps linearly 0.8 → 0 over **exactly three beats** through the tempo map (`TimeAt(end + 3*TPQN) − TimeAt(end)`); growth continues |
 
 ## 6. Visual mapping
 
 - **Color**: pitch class (`note % 12`) → hue wheel, HSV `(pc/12, 0.85, 1.0)`. Octaves share color.
-- **Target radius**: linear map of velocity 0–127 → **20–240 px at 2560×1440**, scaled proportionally with frame height. Tunable range.
+- **Target radius**: linear map of velocity 0–127 → **30–360 px at 2560×1440**, scaled proportionally with frame height. Tunable range.
 - **Position**: uniform random within the frame with margin ≥ target radius (fully in-frame **at birth**), from a **seeded RNG** (`--seed`, default 1 → reproducible runs). Grown circles may clip at the frame edges; no re-positioning, no radius clamping.
 - **Background**: solid `--background` fill (black default, white optional).
 
@@ -82,4 +82,4 @@ h264 video, mp4 container, **no audio track**, 2560×1440, 60 fps.
 
 ## Tunable constants (implementation surface)
 
-Growth rate (0.25/beat), fade length (1 beat), minimum note duration (½ beat), radius range (20–240 px @1440p), lead-in (0.5 s), seed (1), HSV saturation/value (0.85/1.0), CRF (20).
+Growth rate (0.5/beat), initial opacity (0.8), fade length (3 beats), minimum note duration (½ beat), radius range (30–360 px @1440p), lead-in (0.5 s), seed (1), HSV saturation/value (0.85/1.0), CRF (20).

@@ -5,11 +5,11 @@ A CLI tool that generates video animation perfectly in sync with a music track. 
 ## Language
 
 **Circle**:
-The single visual entity of the PoC. Born on a note's `NoteOn` at its target radius, grows in sync with the tempo while the note sustains, fades after `NoteOff`, and is removed when fully transparent.
+The single visual entity of the PoC. Born on a note's `NoteOn` at its target radius, grows in sync with the tempo through sustain and fade, fades after `NoteOff`, and is removed when fully transparent.
 _Avoid_: bubble, blob, shape
 
 **Target radius**:
-A circle's radius at birth, linearly mapped from the note's velocity (0–127 → ~20–240px at 2560×1440).
+A circle's radius at birth, linearly mapped from the note's velocity (0–127 → ~30–360px at 2560×1440).
 
 **Pitch class**:
 Note number mod 12. Determines circle color via a hue wheel, so all octaves of the same pitch share a color.
@@ -27,4 +27,4 @@ A fixed span of video time before the first note event.
 A note with no `NoteOff` before the end of its track. Its `NoteOff` is taken at that track's end-of-track: it sustains and grows like any long note, then fades. (`NoteOn` with velocity 0 is not a hanging note — it *is* a `NoteOff`, handled at the parsing layer.)
 
 **Fade**:
-The transparency ramp a circle undergoes after `NoteOff`: from opaque to fully transparent over exactly one beat at the tempo current at `NoteOff`.
+The transparency ramp a circle undergoes after `NoteOff`: from 80% opacity to fully transparent over exactly three beats through the tempo map. The circle continues growing during the fade.

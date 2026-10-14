@@ -48,8 +48,8 @@ func frameAt(t time.Duration) int {
 type Lifecycle = timeline.Lifecycle
 
 // Circle is one circle in the scene with its full lifecycle (spec §5): born
-// at Start with target radius R, growing while sustained, freezing at End,
-// then fading over Fade and removed when fully transparent. Start is
+// at Start with target radius R, growing through sustain and fade,
+// and removed when fully transparent. Start is
 // frame-quantized at render time: the circle first appears on the frame
 // nearest to Start.
 type Circle struct {
@@ -57,17 +57,20 @@ type Circle struct {
 	R    float64    // target radius (radius at birth), pixels
 	C    color.RGBA // fill color, opaque
 	// Lifecycle on the video timeline (lead-in included): birth at Start,
-	// NoteOff at End (growth freezes, fade starts), fade 1→0 over Fade;
+	// NoteOff at End (fade starts), fade 0.8→0 over Fade;
 	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
 	// the song beats (ticks/TPQN) at NoteOn/NoteOff: the growth domain.
-	// Growth at time t follows the beats elapsed since StartBeat, clamped
-	// to EndBeat (spec §5).
+	// Growth at time t follows the beats elapsed since StartBeat,
+	// including beats during the fade (spec §5).
 	Lifecycle
 }
 
-// growthPerBeat is how much of its target radius a sustained circle gains
+// growthPerBeat is how much of its target radius a circle gains
 // per beat (spec §5). Tunable.
-const growthPerBeat = 0.25
+const growthPerBeat = 0.5
+
+// initialOpacity lets underlying circles show through from birth (spec §5).
+const initialOpacity = 0.8
 
 // Scene is a set of circles over a solid background, drawn frame by frame
 // (spec §7-8).
@@ -137,18 +140,18 @@ func (s *Scene) Frame(f int) *image.RGBA {
 	return img
 }
 
-// state evaluates a circle's radius and alpha at a moment: growth of +25% of
-// target radius per sustained beat, frozen at NoteOff, then a linear alpha
-// ramp 1→0 over the fade span (spec §5). beats is the song time in beats.
+// state evaluates growth of +50% of target radius per beat through sustain
+// and fade, with a linear alpha ramp 0.8→0 after NoteOff (spec §5).
+// beats is the song time in beats.
 func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
-	b := min(max(beats, c.StartBeat), c.EndBeat)
+	b := max(beats, c.StartBeat)
 	radius = c.R * (1 + growthPerBeat*(b-c.StartBeat))
-	alpha = 1
+	alpha = initialOpacity
 	if t > c.End {
 		if c.Fade <= 0 {
 			return radius, 0
 		}
-		alpha = 1 - float64(t-c.End)/float64(c.Fade)
+		alpha = initialOpacity * (1 - float64(t-c.End)/float64(c.Fade))
 		if alpha < 0 {
 			alpha = 0
 		}

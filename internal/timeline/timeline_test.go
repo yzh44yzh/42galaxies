@@ -36,9 +36,9 @@ func TestRead_CollectsNotes(t *testing.T) {
 	))
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 90},
-		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 1250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 2, EndBeat: 2.5}, Key: 67, Vel: 127},
+		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 90},
+		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 1250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 2, EndBeat: 2.5}, Key: 67, Vel: 127},
 	}
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
@@ -64,8 +64,8 @@ func TestRead_MinNoteDuration(t *testing.T) {
 	))
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 100},
 	}
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
@@ -86,7 +86,7 @@ func TestRead_HangingNote(t *testing.T) {
 		miditest.E(100, miditest.EOT), // end-of-track at 100 < half a beat: clamped to 240
 	))
 	tl := read(t, f)
-	want := timeline.Note{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100}
+	want := timeline.Note{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100}
 	if len(tl.Notes) != 1 {
 		t.Fatalf("Read notes = %v, want the single hanging note", tl.Notes)
 	}
@@ -115,8 +115,8 @@ func TestRead_HangingNoteEndsAtOwnTrackEnd(t *testing.T) {
 	tl := read(t, f)
 	want := []timeline.Note{
 		// hanging: ends at its track's end (tick 480 = 0.5s), not at 1920 (2s)
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 2 * time.Second, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 4}, Key: 64, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 0, End: 2 * time.Second, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 4}, Key: 64, Vel: 100},
 	}
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
@@ -167,9 +167,9 @@ func TestRead_NotesSortedByStart(t *testing.T) {
 }
 
 // A mid-song tempo change is honored in note times: 120 BPM up to tick 960
-// (1.0 s), then 60 BPM. Fade length is one beat at the tempo current at
+// (1.0 s), then 60 BPM. Fade length is three beats through the tempo map after
 // NoteOff: the two notes below have the same tick length (480) but different
-// fade durations — 0.5 s for the one ending at 120 BPM, 1.0 s at 60 BPM
+// fade durations — 2.5 s crossing the tempo change, 3.0 s at 60 BPM
 // (spec §5).
 func TestRead_FadeFollowsNoteOffTempo(t *testing.T) {
 	f := miditest.SMF(1, 480, miditest.Track(
@@ -183,8 +183,8 @@ func TestRead_FadeFollowsNoteOffTempo(t *testing.T) {
 	))
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 2 * time.Second, Fade: time.Second, StartBeat: 2, EndBeat: 3}, Key: 62, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 2500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
+		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 2 * time.Second, Fade: 3 * time.Second, StartBeat: 2, EndBeat: 3}, Key: 62, Vel: 100},
 	}
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
@@ -246,7 +246,7 @@ func TestRead_RejectsSMPTE(t *testing.T) {
 
 // The repo's test fixture: 90 BPM (666667 µs/quarter), TPQN 480, last event
 // at tick 46560 = 97 quarter notes. Every note gets a lifecycle span: end
-// after start by at least half a beat, fade of one 90-BPM beat.
+// after start by at least half a beat, fade of three 90-BPM beats.
 func TestRead_PanteraRosaSample(t *testing.T) {
 	f, err := os.Open("../../samples/pantera_rosa.mid")
 	if err != nil {
@@ -264,8 +264,8 @@ func TestRead_PanteraRosaSample(t *testing.T) {
 		if n.End < n.Start+333333*time.Microsecond {
 			t.Errorf("notes[%d] span %v..%v: shorter than half a 90-BPM beat", i, n.Start, n.End)
 		}
-		if n.Fade < 666660*time.Microsecond || n.Fade > 666674*time.Microsecond {
-			t.Errorf("notes[%d].Fade = %v, want one 90-BPM beat (~666667 µs)", i, n.Fade)
+		if n.Fade < 2000000*time.Microsecond || n.Fade > 2000002*time.Microsecond {
+			t.Errorf("notes[%d].Fade = %v, want three 90-BPM beats (~2000001 µs)", i, n.Fade)
 		}
 		if i > 0 && n.Start < tl.Notes[i-1].Start {
 			t.Errorf("notes[%d].Start = %v < previous %v: not sorted", i, n.Start, tl.Notes[i-1].Start)

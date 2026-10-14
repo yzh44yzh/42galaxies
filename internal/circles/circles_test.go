@@ -12,7 +12,7 @@ import (
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
-// Target radius is a linear map of velocity 0–127 → 20–240 px at 2560×1440,
+// Target radius is a linear map of velocity 0–127 → 30–360 px at 2560×1440,
 // scaled proportionally with frame height (spec §6).
 func TestTargetRadius(t *testing.T) {
 	for _, tc := range []struct {
@@ -20,11 +20,11 @@ func TestTargetRadius(t *testing.T) {
 		height int
 		want   float64
 	}{
-		{0, 1440, 20},
-		{127, 1440, 240},
-		{64, 1440, 130.86614173228347}, // 20 + 220×64/127
-		{127, 720, 120},                // half height, half radius
-		{0, 720, 10},
+		{0, 1440, 30},
+		{127, 1440, 360},
+		{64, 1440, 196.29921259842519}, // 30 + 330×64/127
+		{127, 720, 180},                // half height, half radius
+		{0, 720, 15},
 	} {
 		if got := circles.TargetRadius(tc.vel, tc.height); math.Abs(got-tc.want) > 1e-9 {
 			t.Errorf("TargetRadius(%d, %d) = %v, want %v", tc.vel, tc.height, got, tc.want)
@@ -76,9 +76,9 @@ func TestPlace(t *testing.T) {
 	}
 	got := circles.Place(notes, 1, 500*time.Millisecond)
 	want := []render.Circle{
-		{Lifecycle: render.Lifecycle{Start: 2000 * time.Millisecond}, R: 240, C: color.RGBA{255, 38, 38, 255}},
-		{Lifecycle: render.Lifecycle{Start: 500 * time.Millisecond}, R: 130.86614173228347, C: color.RGBA{255, 38, 38, 255}},
-		{Lifecycle: render.Lifecycle{Start: 1000 * time.Millisecond}, R: 21.732283464566929, C: color.RGBA{38, 146, 255, 255}},
+		{Lifecycle: render.Lifecycle{Start: 2000 * time.Millisecond}, R: 360, C: color.RGBA{255, 38, 38, 255}},
+		{Lifecycle: render.Lifecycle{Start: 500 * time.Millisecond}, R: 196.29921259842519, C: color.RGBA{255, 38, 38, 255}},
+		{Lifecycle: render.Lifecycle{Start: 1000 * time.Millisecond}, R: 32.59842519685039, C: color.RGBA{38, 146, 255, 255}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Place returned %d circles, want %d", len(got), len(want))

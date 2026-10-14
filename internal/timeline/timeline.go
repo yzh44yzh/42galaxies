@@ -19,20 +19,20 @@ var ErrSMPTE = errors.New("SMPTE-timebase MIDI files are not supported")
 
 // Tunable note spans (spec §3, §5): a note sustains at least minNoteBeats
 // (its NoteOff is pushed back if earlier), and its fade lasts fadeBeats at
-// the tempo current at NoteOff.
+// the full tempo map.
 const (
 	minNoteBeats = 0.5
-	fadeBeats    = 1.0
+	fadeBeats    = 3.0
 )
 
 // Lifecycle is a note's full lifecycle span (spec §3, §5): wall-clock
-// NoteOn/NoteOff from the tempo map, the fade-out after NoteOff (one beat
-// at the NoteOff tempo), and the beat-domain growth span.
+// NoteOn/NoteOff from the tempo map, the fade-out after NoteOff (three beats
+// through the tempo map), and the beat-domain growth span.
 type Lifecycle struct {
 	Start, End time.Duration // wall-clock NoteOn/NoteOff
-	Fade       time.Duration // fade-out: one beat at the NoteOff tempo
+	Fade       time.Duration // fade-out: three beats through the tempo map
 	// StartBeat/EndBeat are the span in beats (ticks/TPQN),
-	// tempo-independent: growth while sustained is measured in beats.
+	// tempo-independent: growth through sustain and fade is measured in beats.
 	StartBeat, EndBeat float64
 }
 
