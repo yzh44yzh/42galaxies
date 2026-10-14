@@ -14,11 +14,13 @@ import (
 // run reports usage errors without touching ffmpeg.
 func TestRun_UsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
-		"no input file":      {"-o", "out.mp4"},
-		"missing output":     {"song.mid"},
-		"unknown animation":  {"song.mid", "-o", "out.mp4", "--animation", "left-motion"},
-		"unknown background": {"song.mid", "-o", "out.mp4", "--background", "blue"},
-		"negative lead-in":   {"song.mid", "-o", "out.mp4", "--lead-in", "-1"},
+		"no input file":          {"-o", "out.mp4"},
+		"missing output":         {"song.mid"},
+		"offset without audio":   {"song.mid", "-o", "out.mp4", "--audio-offset", "1"},
+		"nonfinite audio offset": {"song.mid", "-o", "out.mp4", "--audio-offset", "NaN"},
+		"unknown animation":      {"song.mid", "-o", "out.mp4", "--animation", "left-motion"},
+		"unknown background":     {"song.mid", "-o", "out.mp4", "--background", "blue"},
+		"negative lead-in":       {"song.mid", "-o", "out.mp4", "--lead-in", "-1"},
 	} {
 		if err := run(args, io.Discard, io.Discard); err == nil {
 			t.Errorf("%s: run(%v) = nil, want error", name, args)

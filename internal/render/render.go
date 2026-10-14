@@ -1,5 +1,5 @@
 // Package render draws the circle scene frame by frame and encodes the
-// frames into a silent h264 mp4 by piping raw RGBA to an ffmpeg subprocess
+// frames into an h264 mp4 with optional AAC audio via an ffmpeg subprocess
 // (spec §8).
 package render
 
@@ -238,17 +238,39 @@ func (s *Scene) mask(qr int) *image.Alpha {
 	return m
 }
 
-// Encode writes frames rendered from scene to outPath as a silent 2560×1440
-// 60 fps h264 mp4 (spec §8-9). If non-nil, progress receives the number
+// AudioInput supplies an optional audio track. Start is its effective start
+// on the video timeline (lead-in plus user offset); negative starts trim audio.
+type AudioInput struct {
+	Path  string
+	Start time.Duration
+}
+
+// Encode writes frames rendered from scene to outPath as a 2560×1440
+// 60 fps h264 mp4, optionally with AAC audio (spec §8-9). If non-nil, progress receives the number
 // of frames submitted after each successful write. Returning an error stops
 // encoding. A successful return from Encode confirms encoder finalization.
-func Encode(outPath string, frames int, scene *Scene, progress func(int) error) error {
-	cmd := exec.Command("ffmpeg", "-y",
+func Encode(outPath string, frames int, scene *Scene, audio *AudioInput, progress func(int) error) error {
+	args := []string{"-y",
 		"-f", "rawvideo", "-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", Width, Height), "-r", fmt.Sprint(FPS),
 		"-i", "pipe:0",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
-		outPath)
+	}
+	if audio != nil {
+		duration := float64(frames) / FPS
+		filter := "asetpts=PTS-STARTPTS"
+		if audio.Start < 0 {
+			filter += fmt.Sprintf(",atrim=start=%.9f,asetpts=PTS-STARTPTS", -audio.Start.Seconds())
+		} else if audio.Start > 0 {
+			// adelay uses milliseconds; all=1 applies the delay to every channel.
+			filter += fmt.Sprintf(",adelay=delays=%.6f:all=1", audio.Start.Seconds()*1000)
+		}
+		filter += fmt.Sprintf(",apad,atrim=duration=%.9f", duration)
+		args = append(args, "-i", audio.Path,
+			"-map", "0:v:0", "-map", "1:a:0", "-af", filter,
+			"-c:a", "aac", "-b:a", "192k", "-t", fmt.Sprintf("%.9f", duration))
+	}
+	args = append(args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", outPath)
+	cmd := exec.Command("ffmpeg", args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("ffmpeg stdin: %w", err)

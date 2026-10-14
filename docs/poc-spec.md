@@ -4,10 +4,10 @@ The locked specification for the 42galaxies proof of concept. Complete enough th
 
 ## 1. What it is
 
-A Go CLI that renders a Standard MIDI File into a **silent MP4** of animated circles, perfectly in sync with the music:
+A Go CLI that renders a Standard MIDI File into a **MP4** of animated circles, perfectly in sync with the music:
 
 ```
-42galaxies input.mid -o out.mp4 [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+42galaxies input.mid -o out.mp4 [--audio file] [--audio-offset seconds] [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
 42galaxies input.mid --info [--prerender] [--lead-in 0.5]
 ```
 
@@ -15,9 +15,9 @@ No config file, no subcommands. Defaults: `--animation default`, `--seed 1`, `--
 
 ## 2. Scope
 
-**In:** one MIDI file in, one video out; all notes rendered together with one band or column per active MIDI channel; one visual entity (the circle).
+**In:** one MIDI file plus an optional audio track in, one video out; all notes rendered together with one band or column per active MIDI channel; one visual entity (the circle).
 
-**Out** (the `idea.md` "Improving" section, each a future effort): per-channel/voice-distinct animation styles, interval/chord/harmony recognition, audio-file input, real-time input, h265.
+**Out** (the `idea.md` "Improving" section, each a future effort): per-channel/voice-distinct animation styles, interval/chord/harmony recognition, audio-driven animation (without MIDI), real-time input, h265.
 
 ## 3. MIDI ingestion
 
@@ -110,7 +110,7 @@ Circles overlap freely and composite with **plain source-over alpha**, later-bor
 
 ## 9. Output parameters
 
-h264 video, mp4 container, **no audio track**, 2560×1440, 60 fps.
+h264 video, mp4 container, **optional AAC audio track**, 2560×1440, 60 fps.
 
 Before encoding, print MIDI information to stdout: original file duration (last
 MIDI event through the tempo map), planned video duration (including lead-in,
@@ -130,6 +130,29 @@ updating the same line with a carriage return at each changed whole percentage
 of frames submitted. Start at 0%, cap at 99% until the encoder exits successfully,
 then print 100% and a newline. On failure, end the line without printing 100%.
 `--info` does not print progress.
+
+### Optional audio
+
+`--audio path` adds the first audio stream from a file supported by the installed
+FFmpeg. MIDI still drives all animation. Encode audio as AAC at 192 kbps; without
+this option, output remains silent. `--audio-offset seconds` defaults to zero and
+requires `--audio` when nonzero. Reject non-finite offsets and missing audio files.
+
+Align source audio time zero to MIDI time zero, after the configured lead-in:
+`audio start on video timeline = lead-in + audio-offset`. Positive offsets delay
+sound; negative offsets advance it. Trim any audio preceding video time zero.
+The frame-quantized video duration remains authoritative: trim excess audio,
+pad short or fully trimmed audio with silence, and never extend the video.
+Apply exactly the same offset to previews, trimming audio at the preview limit.
+No extra ending fade or playback-speed changes are applied.
+
+Use [FFmpeg audio filters](https://ffmpeg.org/ffmpeg-filters.html): reset timestamps,
+trim negative starts, delay positive starts on every channel, pad silence, and
+trim to the planned output duration. Map only the generated video and the
+selected audio stream. Encoder success still controls the 100% progress report.
+
+The Makefile exposes optional `AUDIO` and `AUDIO_OFFSET` for both `render` and
+`prerender`; an empty `AUDIO` preserves silent output.
 
 ## 10. Acceptance
 

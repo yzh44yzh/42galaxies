@@ -1,4 +1,4 @@
-// 42galaxies renders a Standard MIDI File into a silent MP4 of animated
+// 42galaxies renders a Standard MIDI File into an MP4 of animated
 // circles in sync with the music (docs/poc-spec.md). Circles are born at
 // their notes, grow while sustained, fade after NoteOff, and the video ends
 // when the last circle has fully faded.
@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"image/color"
 	"io"
+	"math"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/animation"
@@ -29,6 +31,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("42galaxies", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("o", "", "output mp4 path (required unless --info)")
+	audioPath := fs.String("audio", "", "optional audio file for the MP4")
+	audioOffset := fs.Float64("audio-offset", 0, "audio offset from MIDI time zero in seconds; positive delays, negative advances")
 	prerender := fs.Bool("prerender", false, "render at most the first 20 seconds")
 	infoOnly := fs.Bool("info", false, "show MIDI information without rendering")
 	animationName := fs.String("animation", "default", "animation type: default|right-motion|top-motion")
@@ -36,7 +40,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
+		fmt.Fprintln(stderr, "usage: 42galaxies input.mid -o out.mp4 [--audio file] [--audio-offset seconds] [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]")
 		fmt.Fprintln(stderr, "       42galaxies input.mid --info [--prerender] [--lead-in 0.5]")
 		fs.PrintDefaults()
 	}
@@ -78,6 +82,37 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 	if *leadIn < 0 {
 		return fmt.Errorf("--lead-in must be >= 0, got %v", *leadIn)
+	}
+
+	if math.IsNaN(*audioOffset) || math.IsInf(*audioOffset, 0) {
+		return fmt.Errorf("--audio-offset must be finite")
+	}
+	if *audioPath == "" && *audioOffset != 0 {
+		return fmt.Errorf("--audio-offset requires --audio")
+	}
+	var audio *render.AudioInput
+	if *audioPath != "" {
+		start := *leadIn + *audioOffset
+		if math.IsNaN(start) || math.IsInf(start, 0) || math.Abs(start) >= float64(math.MaxInt64)/float64(time.Second) {
+			return fmt.Errorf("audio start time is out of range")
+		}
+		f, err := os.Open(*audioPath)
+		if err != nil {
+			return fmt.Errorf("opening audio: %w", err)
+		}
+		info, statErr := f.Stat()
+		f.Close()
+		if statErr != nil {
+			return fmt.Errorf("reading audio: %w", statErr)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("audio input must be a regular file: %s", *audioPath)
+		}
+		path, err := filepath.Abs(*audioPath)
+		if err != nil {
+			return fmt.Errorf("resolving audio path: %w", err)
+		}
+		audio = &render.AudioInput{Path: path, Start: time.Duration(start * float64(time.Second))}
 	}
 
 	f, err := os.Open(inputs[0])
@@ -130,7 +165,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		_, err := fmt.Fprintf(stdout, "\rRendering: %d%%", percent)
 		return err
 	}
-	if err := render.Encode(*out, frames, scene, progress); err != nil {
+	if err := render.Encode(*out, frames, scene, audio, progress); err != nil {
 		fmt.Fprintln(stdout) // end the progress line before the error on stderr
 		return err
 	}

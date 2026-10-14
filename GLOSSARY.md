@@ -1,6 +1,6 @@
 # 42galaxies
 
-A CLI tool that generates video animation perfectly in sync with a music track. Input is a MIDI file (later: audio); output is a silent MP4.
+A CLI tool that generates video animation perfectly in sync with a music track. MIDI drives animation; an optional audio file supplies the soundtrack. Output is an MP4.
 
 ## Language
 
@@ -34,3 +34,6 @@ A fixed region assigned to a MIDI channel containing notes. For `default` and `r
 
 **Animation type**:
 The placement and motion style selected for the whole video. `default` grows circles in place at random positions. `right-motion` starts circles near the right edge and moves them left together as they grow, giving the impression of a camera traveling right. `top-motion` starts circles near the top and moves them downward together.
+
+**Audio offset**:
+A constant shift of the audio track relative to MIDI time zero, after the video lead-in. Positive offsets delay audio; negative offsets advance it. Audio before video time zero is trimmed. It does not change playback speed or video duration.
