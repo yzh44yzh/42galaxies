@@ -83,6 +83,9 @@ func TestRun_PrintsInfoBeforeEncoding(t *testing.T) {
 			t.Errorf("missing %q in stdout: %s", want, stdout.String())
 		}
 	}
+	if !strings.HasSuffix(stdout.String(), "Rendering: 0%\n") || strings.Contains(stdout.String(), "Rendering: 100%") {
+		t.Errorf("invalid progress on encoder failure: %q", stdout.String())
+	}
 	if stderr.Len() != 0 {
 		t.Errorf("summary leaked to stderr: %s", stderr.String())
 	}
@@ -115,11 +118,37 @@ func TestRun_InfoOnly(t *testing.T) {
 				t.Errorf("missing %q in stdout: %s", want, stdout.String())
 			}
 		}
+		if strings.Contains(stdout.String(), "Rendering:") {
+			t.Errorf("info mode printed progress: %s", stdout.String())
+		}
 		if stderr.Len() != 0 {
 			t.Errorf("unexpected stderr: %s", stderr.String())
 		}
 	}
 	if _, err := os.Stat(output); !os.IsNotExist(err) {
 		t.Errorf("info mode touched output: %v", err)
+	}
+}
+
+// An encoder can accept all frames and still fail while finalizing the file.
+func TestRun_EncoderFinalizationFailure(t *testing.T) {
+	dir := t.TempDir()
+	mid := filepath.Join(dir, "empty.mid")
+	data := miditest.SMF(0, 480, miditest.Track(miditest.E(0, miditest.EOT)))
+	if err := os.WriteFile(mid, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	encoder := "#!/bin/sh\ncat >/dev/null\necho 'finalization failed' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "ffmpeg"), []byte(encoder), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var stdout bytes.Buffer
+	err := run([]string{mid, "-o", filepath.Join(dir, "out.mp4"), "--lead-in", "0"}, &stdout, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "finalization failed") {
+		t.Fatalf("expected finalization error, got %v", err)
+	}
+	if !strings.HasSuffix(stdout.String(), "\rRendering: 99%\n") || strings.Contains(stdout.String(), "Rendering: 100%") {
+		t.Errorf("invalid progress after failed finalization: %q", stdout.String())
 	}
 }

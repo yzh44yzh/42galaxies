@@ -106,5 +106,25 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if *infoOnly {
 		return nil
 	}
-	return render.Encode(*out, frames, scene)
+	if _, err := fmt.Fprint(stdout, "Rendering: 0%"); err != nil {
+		return fmt.Errorf("writing rendering progress: %w", err)
+	}
+	lastPercent := 0
+	progress := func(done int) error {
+		percent := min(done*100/frames, 99)
+		if percent == lastPercent {
+			return nil
+		}
+		lastPercent = percent
+		_, err := fmt.Fprintf(stdout, "\rRendering: %d%%", percent)
+		return err
+	}
+	if err := render.Encode(*out, frames, scene, progress); err != nil {
+		fmt.Fprintln(stdout) // end the progress line before the error on stderr
+		return err
+	}
+	if _, err := fmt.Fprintln(stdout, "\rRendering: 100%"); err != nil {
+		return fmt.Errorf("writing rendering progress: %w", err)
+	}
+	return nil
 }

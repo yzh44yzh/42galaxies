@@ -22,6 +22,11 @@ depends on the sound bank. Errors and usage remain on stderr.
 `--info` prints the same summary and exits without rendering. It needs neither
 `-o` nor `ffmpeg`; video duration is the planned duration for the selected lead-in.
 
+Rendering progress follows the summary on stdout as one updating line:
+`Rendering: 42%`. It starts at 0%, updates when the whole percentage changes,
+and holds at 99% while the encoder finishes. Only successful encoding prints
+100%, followed by a newline. `--info` does not print progress.
+
 ### Flags
 
 | Flag | Default | Meaning |

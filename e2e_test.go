@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -163,8 +164,21 @@ func renderFixture(t *testing.T, dir, name string, data []byte, args ...string) 
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, name+".mp4")
-	if err := run(append([]string{mid, "-o", out}, args...), io.Discard, io.Discard); err != nil {
+	var stdout bytes.Buffer
+	if err := run(append([]string{mid, "-o", out}, args...), &stdout, io.Discard); err != nil {
 		t.Fatalf("run: %v", err)
+	}
+	text := stdout.String()
+	if !strings.Contains(text, "\nRendering: 0%") || !strings.HasSuffix(text, "\rRendering: 100%\n") {
+		t.Fatalf("missing progress start or completion in stdout: %q", text)
+	}
+	last := -1
+	for _, match := range regexp.MustCompile(`Rendering: (\d+)%`).FindAllStringSubmatch(text, -1) {
+		percent, _ := strconv.Atoi(match[1])
+		if percent <= last || percent > 100 {
+			t.Fatalf("progress is not increasing: %q", text)
+		}
+		last = percent
 	}
 	return out
 }

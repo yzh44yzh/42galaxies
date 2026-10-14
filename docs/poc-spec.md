@@ -88,6 +88,12 @@ metadata where attributable, and chronological program changes (0–127, with GM
 names labeled as such). Display channels as 1–16; channel 10 is labeled as the
 GM percussion channel. Do not infer instruments when metadata is absent.
 
+During rendering, print `Rendering: N%` to stdout after the MIDI summary,
+updating the same line with a carriage return at each changed whole percentage
+of frames submitted. Start at 0%, cap at 99% until the encoder exits successfully,
+then print 100% and a newline. On failure, end the line without printing 100%.
+`--info` does not print progress.
+
 ## 10. Acceptance
 
 - `42galaxies samples/pantera_rosa.mid -o out.mp4` reproduces the prototype's approved motion (see [#5](https://github.com/yzh44yzh/42galaxies/issues/5)) at full resolution.

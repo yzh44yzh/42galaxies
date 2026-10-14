@@ -218,8 +218,10 @@ func (s *Scene) mask(qr int) *image.Alpha {
 }
 
 // Encode writes frames rendered from scene to outPath as a silent 2560×1440
-// 60 fps h264 mp4 (spec §8-9).
-func Encode(outPath string, frames int, scene *Scene) error {
+// 60 fps h264 mp4 (spec §8-9). If non-nil, progress receives the number
+// of frames submitted after each successful write. Returning an error stops
+// encoding. A successful return from Encode confirms encoder finalization.
+func Encode(outPath string, frames int, scene *Scene, progress func(int) error) error {
 	cmd := exec.Command("ffmpeg", "-y",
 		"-f", "rawvideo", "-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", Width, Height), "-r", fmt.Sprint(FPS),
@@ -240,6 +242,9 @@ func Encode(outPath string, frames int, scene *Scene) error {
 	var werr error
 	for i := 0; i < frames && werr == nil; i++ {
 		_, werr = w.Write(scene.Frame(i).Pix)
+		if werr == nil && progress != nil {
+			werr = progress(i + 1)
+		}
 	}
 	if werr == nil {
 		werr = w.Flush()
