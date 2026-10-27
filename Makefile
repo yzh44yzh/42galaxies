@@ -15,4 +15,5 @@ render: build
 
 prerender: OUTPUT = preview.mp4
 prerender: build
-	./42galaxies "$(SAMPLE)" -o "$(OUTPUT)" --animation "$(ANIMATION)" $(AUDIO_FLAGS) --prerender
+	./42galaxies "$(SAMPLE)" -o "$(OUTPUT)" --animation "$(ANIMATION)" $(AUDIO_FLAGS) \
+		--prerender

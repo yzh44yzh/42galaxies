@@ -29,6 +29,7 @@ func (kind Type) MinimumSustainBeats() float64 {
 	case TopMotion:
 		return (1 - TopMotionStartY) * TopMotionBeatsAcross
 	}
+
 	return 0
 }
 
@@ -42,6 +43,9 @@ func Parse(name string) (Type, error) {
 	case "top-motion":
 		return TopMotion, nil
 	default:
-		return Default, fmt.Errorf("invalid --animation %q: want default|right-motion|top-motion", name)
+		return Default, fmt.Errorf(
+			"invalid --animation %q: want default|right-motion|top-motion",
+			name,
+		)
 	}
 }

@@ -15,8 +15,11 @@ func TestFrameCount(t *testing.T) {
 		d    time.Duration
 		want int
 	}{
-		{1500 * time.Millisecond, 90},       // exactly 1.5 s → exactly 90 frames
-		{1501 * time.Millisecond, 91},       // 90.06 frames: the fade completes during frame 90
+		{1500 * time.Millisecond, 90}, // exactly 1.5 s → exactly 90 frames
+		{
+			1501 * time.Millisecond,
+			91,
+		}, // 90.06 frames: the fade completes during frame 90
 		{66166699 * time.Microsecond, 3971}, // 66.166699 s = 3970.00194 frames → 3971
 	} {
 		if got := render.FrameCount(tc.d); got != tc.want {

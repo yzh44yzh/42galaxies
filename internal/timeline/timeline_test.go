@@ -14,10 +14,12 @@ import (
 
 func read(t *testing.T, data []byte) *timeline.Timeline {
 	t.Helper()
+
 	tl, err := timeline.Read(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("Read: unexpected error: %v", err)
 	}
+
 	return tl
 }
 
@@ -30,20 +32,56 @@ func TestRead_CollectsNotes(t *testing.T) {
 		miditest.E(0, miditest.Tempo(500000)),
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(240, miditest.NoteOn(64, 90)),
-		miditest.E(240, miditest.NoteOff(60)),     // note 60: ticks 0→480
-		miditest.E(0, miditest.NoteOn(64, 0)),     // velocity 0 = NoteOff: note 64 ends at 480
-		miditest.E(480, miditest.NoteOn(67, 127)), // hanging at end-of-track (960): clamped to half a beat
+		miditest.E(240, miditest.NoteOff(60)), // note 60: ticks 0→480
+		miditest.E(0, miditest.NoteOn(64, 0)), // velocity 0 = NoteOff: note 64 ends at 480
+		miditest.E(
+			480,
+			miditest.NoteOn(67, 127),
+		), // hanging at end-of-track (960): clamped to half a beat
 		miditest.E(0, miditest.EOT),
 	))
+
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 90},
-		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 1250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 2, EndBeat: 2.5}, Key: 67, Vel: 127},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     0,
+				End:       500 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0,
+				EndBeat:   1,
+			},
+			Key: 60,
+			Vel: 100,
+		},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     250 * time.Millisecond,
+				End:       500 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0.5,
+				EndBeat:   1,
+			},
+			Key: 64,
+			Vel: 90,
+		},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     time.Second,
+				End:       1250 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 2,
+				EndBeat:   2.5,
+			},
+			Key: 67,
+			Vel: 127,
+		},
 	}
+
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
+
 	for i, n := range tl.Notes {
 		if n != want[i] {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
@@ -63,14 +101,37 @@ func TestRead_MinNoteDuration(t *testing.T) {
 		miditest.E(240, miditest.NoteOff(64)), // 240 ticks = half a beat: not clamped
 		miditest.E(0, miditest.EOT),
 	))
+
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 250 * time.Millisecond, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0.5, EndBeat: 1}, Key: 64, Vel: 100},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     0,
+				End:       250 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0,
+				EndBeat:   0.5,
+			},
+			Key: 60,
+			Vel: 100,
+		},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     250 * time.Millisecond,
+				End:       500 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0.5,
+				EndBeat:   1,
+			},
+			Key: 64,
+			Vel: 100,
+		},
 	}
+
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
+
 	for i, n := range tl.Notes {
 		if n != want[i] {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
@@ -86,11 +147,24 @@ func TestRead_HangingNote(t *testing.T) {
 		miditest.E(0, miditest.NoteOn(60, 100)),
 		miditest.E(100, miditest.EOT), // end-of-track at 100 < half a beat: clamped to 240
 	))
+
 	tl := read(t, f)
-	want := timeline.Note{Lifecycle: timeline.Lifecycle{Start: 0, End: 250 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 0.5}, Key: 60, Vel: 100}
+	want := timeline.Note{
+		Lifecycle: timeline.Lifecycle{
+			Start:     0,
+			End:       250 * time.Millisecond,
+			Fade:      1500 * time.Millisecond,
+			StartBeat: 0,
+			EndBeat:   0.5,
+		},
+		Key: 60,
+		Vel: 100,
+	}
+
 	if len(tl.Notes) != 1 {
 		t.Fatalf("Read notes = %v, want the single hanging note", tl.Notes)
 	}
+
 	if tl.Notes[0] != want {
 		t.Errorf("note = %+v, want %+v", tl.Notes[0], want)
 	}
@@ -116,12 +190,34 @@ func TestRead_HangingNoteEndsAtOwnTrackEnd(t *testing.T) {
 	tl := read(t, f)
 	want := []timeline.Note{
 		// hanging: ends at its track's end (tick 480 = 0.5s), not at 1920 (2s)
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 2 * time.Second, Fade: 1500 * time.Millisecond, StartBeat: 0, EndBeat: 4}, Key: 64, Vel: 100},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     0,
+				End:       500 * time.Millisecond,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0,
+				EndBeat:   1,
+			},
+			Key: 60,
+			Vel: 100,
+		},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     0,
+				End:       2 * time.Second,
+				Fade:      1500 * time.Millisecond,
+				StartBeat: 0,
+				EndBeat:   4,
+			},
+			Key: 64,
+			Vel: 100,
+		},
 	}
+
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
+
 	for i, n := range tl.Notes {
 		if n != want[i] {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
@@ -136,6 +232,7 @@ func TestRead_OrphanNoteOffIgnored(t *testing.T) {
 		miditest.E(0, miditest.NoteOff(60)),
 		miditest.E(0, miditest.EOT),
 	))
+
 	if tl := read(t, f); len(tl.Notes) != 0 {
 		t.Errorf("Read notes = %v, want none (orphan NoteOff)", tl.Notes)
 	}
@@ -159,11 +256,17 @@ func TestRead_NotesSortedByStart(t *testing.T) {
 		),
 	)
 	tl := read(t, f)
+
 	if len(tl.Notes) != 2 {
 		t.Fatalf("Read notes = %v, want 2", tl.Notes)
 	}
+
 	if tl.Notes[0].Key != 60 || tl.Notes[1].Key != 64 {
-		t.Errorf("notes = [%+v %+v], want key 60 (tick 0) before key 64 (tick 480)", tl.Notes[0], tl.Notes[1])
+		t.Errorf(
+			"notes = [%+v %+v], want key 60 (tick 0) before key 64 (tick 480)",
+			tl.Notes[0],
+			tl.Notes[1],
+		)
 	}
 }
 
@@ -182,14 +285,37 @@ func TestRead_FadeFollowsNoteOffTempo(t *testing.T) {
 		miditest.E(480, miditest.NoteOff(62)),
 		miditest.E(0, miditest.EOT),
 	))
+
 	tl := read(t, f)
 	want := []timeline.Note{
-		{Lifecycle: timeline.Lifecycle{Start: 0, End: 500 * time.Millisecond, Fade: 2500 * time.Millisecond, StartBeat: 0, EndBeat: 1}, Key: 60, Vel: 100},
-		{Lifecycle: timeline.Lifecycle{Start: time.Second, End: 2 * time.Second, Fade: 3 * time.Second, StartBeat: 2, EndBeat: 3}, Key: 62, Vel: 100},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     0,
+				End:       500 * time.Millisecond,
+				Fade:      2500 * time.Millisecond,
+				StartBeat: 0,
+				EndBeat:   1,
+			},
+			Key: 60,
+			Vel: 100,
+		},
+		{
+			Lifecycle: timeline.Lifecycle{
+				Start:     time.Second,
+				End:       2 * time.Second,
+				Fade:      3 * time.Second,
+				StartBeat: 2,
+				EndBeat:   3,
+			},
+			Key: 62,
+			Vel: 100,
+		},
 	}
+
 	if len(tl.Notes) != len(want) {
 		t.Fatalf("Read notes = %v, want %v", tl.Notes, want)
 	}
+
 	for i, n := range tl.Notes {
 		if n != want[i] {
 			t.Errorf("notes[%d] = %+v, want %+v", i, n, want[i])
@@ -211,7 +337,9 @@ func TestBeatsAt(t *testing.T) {
 		miditest.E(480, miditest.NoteOff(62)),
 		miditest.E(0, miditest.EOT),
 	))
+
 	tl := read(t, f)
+
 	for _, tc := range []struct {
 		d    time.Duration
 		want float64
@@ -252,23 +380,40 @@ func TestRead_XMassSong2023Sample(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fixture: %v", err)
 	}
+
 	defer f.Close()
+
 	tl, err := timeline.Read(f)
 	if err != nil {
 		t.Fatalf("Read: unexpected error: %v", err)
 	}
-	if len(tl.Notes) != 378 || len(tl.Info.Channels) != 2 || tl.Info.Tempo != 120 || tl.Info.Duration != 88*time.Second {
+
+	if len(tl.Notes) != 378 || len(tl.Info.Channels) != 2 || tl.Info.Tempo != 120 ||
+		tl.Info.Duration != 88*time.Second {
 		t.Fatalf("unexpected x-mass-song-2023.mid metadata: %+v", tl.Info)
 	}
+
 	for i, n := range tl.Notes {
 		if n.End < n.Start+250*time.Millisecond {
-			t.Errorf("notes[%d] span %v..%v: shorter than half a 120-BPM beat", i, n.Start, n.End)
+			t.Errorf(
+				"notes[%d] span %v..%v: shorter than half a 120-BPM beat",
+				i,
+				n.Start,
+				n.End,
+			)
 		}
+
 		if n.Fade != 1500*time.Millisecond {
 			t.Errorf("notes[%d].Fade = %v, want three 120-BPM beats (1.5s)", i, n.Fade)
 		}
+
 		if i > 0 && n.Start < tl.Notes[i-1].Start {
-			t.Errorf("notes[%d].Start = %v < previous %v: not sorted", i, n.Start, tl.Notes[i-1].Start)
+			t.Errorf(
+				"notes[%d].Start = %v < previous %v: not sorted",
+				i,
+				n.Start,
+				tl.Notes[i-1].Start,
+			)
 		}
 	}
 }
@@ -282,7 +427,9 @@ func TestRead_ConstantTempo(t *testing.T) {
 		miditest.E(960, miditest.NoteOff(60)),
 		miditest.E(0, miditest.EOT),
 	))
+
 	tl := read(t, f)
+
 	if len(tl.Notes) != 1 || tl.Notes[0].End != time.Second || tl.Notes[0].EndBeat != 2 {
 		t.Errorf("notes = %+v, want one note ending at 1s / 2 beats", tl.Notes)
 	}
@@ -304,9 +451,11 @@ func TestRead_PreservesChannels(t *testing.T) {
 			miditest.E(480, miditest.EOT),
 		),
 	))
+
 	if len(tl.Notes) != 3 {
 		t.Fatalf("got %d notes, want 3", len(tl.Notes))
 	}
+
 	want := map[uint8]struct {
 		channel uint8
 		end     time.Duration
@@ -315,8 +464,10 @@ func TestRead_PreservesChannels(t *testing.T) {
 		100: {2, time.Second},
 		80:  {2, time.Second},
 	}
+
 	for _, n := range tl.Notes {
 		w := want[n.Vel]
+
 		if n.Channel != w.channel || n.End != w.end {
 			t.Errorf("note = %+v, want channel %d and end %v", n, w.channel, w.end)
 		}
@@ -334,12 +485,18 @@ func TestSustainAtLeast_ExtendsThroughTempoMap(t *testing.T) {
 	originalDuration := tl.Info.Duration
 	tl.SustainAtLeast(7.6)
 	n := tl.Notes[0]
+
 	if n.EndBeat != 7.6 || n.End != 6600*time.Millisecond || n.Fade != 3*time.Second {
-		t.Errorf("extended lifecycle = %+v, want sustain to beat 7.6 / 6.6s and fade 3s", n.Lifecycle)
+		t.Errorf(
+			"extended lifecycle = %+v, want sustain to beat 7.6 / 6.6s and fade 3s",
+			n.Lifecycle,
+		)
 	}
+
 	if got := tl.BeatsAt(n.End + n.Fade); got != 10.6 {
 		t.Errorf("tail beat = %v, want 10.6 (lookup must extend beyond original fade)", got)
 	}
+
 	if tl.Info.Duration != originalDuration {
 		t.Errorf("visual sustain changed original MIDI duration: %v", tl.Info.Duration)
 	}
@@ -355,18 +512,24 @@ func TestSustainAtLeast_PreservesLongNotesAndRoundsUp(t *testing.T) {
 	)))
 	original := append([]timeline.Note(nil), tl.Notes...)
 	tl.SustainAtLeast(0) // default policy
+
 	if !reflect.DeepEqual(tl.Notes, original) {
 		t.Fatal("default policy changed note lifetimes")
 	}
+
 	tl.SustainAtLeast(7.6)
+
 	if n := tl.Notes[0]; n.EndBeat < 7.6 || n.EndBeat > 7.6+1.0/96 {
 		t.Errorf("minimum must round up to the next tick: %v", n.EndBeat)
 	}
+
 	if tl.Notes[1] != original[1] {
 		t.Errorf("long note changed: %+v vs %+v", tl.Notes[1], original[1])
 	}
+
 	once := append([]timeline.Note(nil), tl.Notes...)
 	tl.SustainAtLeast(7.6)
+
 	if !reflect.DeepEqual(tl.Notes, once) {
 		t.Fatal("reapplying minimum extended sustain again")
 	}

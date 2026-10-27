@@ -1,3 +1,8 @@
+## Coding style
+
+- Code lines must be at most 100 characters.
+- Logical blocks inside functions must be separated by a blank line.
+
 ## Agent skills
 
 ### Issue tracker

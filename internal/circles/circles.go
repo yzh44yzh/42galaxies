@@ -18,6 +18,7 @@ import (
 // (spec §6).
 func TargetRadius(vel uint8, frameHeight int) float64 {
 	const minR, maxR = 30.0, 360.0
+
 	return (minR + (maxR-minR)*float64(vel)/127.0) * float64(frameHeight) / 1440.0
 }
 
@@ -26,6 +27,7 @@ func TargetRadius(vel uint8, frameHeight int) float64 {
 // (spec §6).
 func PitchClassColor(pc uint8) color.RGBA {
 	r, g, b := hsv(float64(pc)/12.0, 0.85, 1.0)
+
 	return color.RGBA{r, g, b, 0xFF}
 }
 
@@ -44,25 +46,37 @@ func PitchClassColor(pc uint8) color.RGBA {
 // compositing (spec §7). The RNG draws positions in the input order, so
 // pass notes in a deterministic order (timeline.Read returns them sorted by
 // start time) and a given seed always yields the same layout.
-func Place(notes []timeline.Note, seed int64, leadIn time.Duration, kind animation.Type) []render.Circle {
+func Place(
+	notes []timeline.Note,
+	seed int64,
+	leadIn time.Duration,
+	kind animation.Type,
+) []render.Circle {
 	cs := make([]render.Circle, len(notes))
+
 	if len(notes) == 0 {
 		return cs
 	}
+
 	var active [16]bool
+
 	for _, n := range notes {
 		active[n.Channel] = true
 	}
+
 	var bands [16]int
 	count := 0
+
 	for channel, used := range active {
 		if used {
 			bands[channel] = count
 			count++
 		}
 	}
+
 	bandHeight := float64(render.Height) / float64(count)
 	rng := rand.New(rand.NewSource(seed))
+
 	for i, n := range notes {
 		r := TargetRadius(n.Vel, render.Height) / float64(count)
 		top := float64(bands[n.Channel]) * bandHeight
@@ -75,6 +89,7 @@ func Place(notes []timeline.Note, seed int64, leadIn time.Duration, kind animati
 			X:         r + randomX*(float64(render.Width)-2*r),
 			Y:         top + r + randomY*(bandHeight-2*r),
 		}
+
 		switch kind {
 		case animation.RightMotion:
 			cs[i].X = animation.RightMotionStartX * float64(render.Width)
@@ -85,6 +100,7 @@ func Place(notes []timeline.Note, seed int64, leadIn time.Duration, kind animati
 			cs[i].Y = animation.TopMotionStartY * float64(render.Height)
 		}
 	}
+
 	return cs
 }
 
@@ -96,6 +112,7 @@ func hsv(h, s, v float64) (uint8, uint8, uint8) {
 	q := v * (1 - f*s)
 	t := v * (1 - (1-f)*s)
 	var r, g, b float64
+
 	switch int(i) % 6 {
 	case 0:
 		r, g, b = v, t, p
@@ -110,5 +127,6 @@ func hsv(h, s, v float64) (uint8, uint8, uint8) {
 	case 5:
 		r, g, b = v, p, q
 	}
+
 	return uint8(r * 255), uint8(g * 255), uint8(b * 255)
 }

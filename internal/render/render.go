@@ -58,6 +58,7 @@ type Circle struct {
 	X, Y      float64        // center, pixels
 	R         float64        // target radius (radius at birth), pixels
 	C         color.RGBA     // fill color, opaque
+
 	// Lifecycle on the video timeline (lead-in included): birth at Start,
 	// Effective sustain ends at End (fade starts), fade 0.8→0 over Fade;
 	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
@@ -97,14 +98,19 @@ func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float
 	cs := make([]Circle, len(circles))
 	copy(cs, circles)
 	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Start < cs[j].Start })
+
 	s := &Scene{circles: cs, bg: bg, masks: map[int]*image.Alpha{}, beatsAt: beatsAt}
+
 	if s.beatsAt == nil {
 		s.beatsAt = func(time.Duration) float64 { return 0 }
 	}
+
 	s.birth = make([]int, len(cs))
+
 	for i, c := range cs {
 		s.birth[i] = frameAt(c.Start)
 	}
+
 	return s
 }
 
@@ -112,11 +118,13 @@ func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float
 // there, with no fixed tail (spec §4).
 func (s *Scene) VideoEnd() time.Duration {
 	var end time.Duration
+
 	for _, c := range s.circles {
 		if e := c.goneAt(); e > end {
 			end = e
 		}
 	}
+
 	return end
 }
 
@@ -133,24 +141,32 @@ func (s *Scene) Frame(f int) *image.RGBA {
 	draw.Draw(img, img.Bounds(), image.NewUniform(s.bg), image.Point{}, draw.Src)
 	t := time.Duration(f) * time.Second / FPS
 	beats := s.beatsAt(t)
+
 	for i, c := range s.circles {
 		if s.birth[i] > f {
 			break
 		}
+
 		r, alpha := c.state(beats, t)
+
 		if alpha <= 0 {
 			continue // fully faded: removed (spec §5)
 		}
+
 		switch c.Animation {
 		case animation.RightMotion:
 			// Evaluate from birth on each frame, including through the fade.
 			// All circles travel one screen width every eight song beats.
-			c.X -= float64(Width) * max(beats-c.StartBeat, 0) / animation.RightMotionBeatsAcross
+			c.X -= float64(Width) * max(beats-c.StartBeat, 0) /
+				animation.RightMotionBeatsAcross
 		case animation.TopMotion:
-			c.Y += float64(Height) * max(beats-c.StartBeat, 0) / animation.TopMotionBeatsAcross
+			c.Y += float64(Height) * max(beats-c.StartBeat, 0) /
+				animation.TopMotionBeatsAcross
 		}
+
 		s.stamp(img, c, r, alpha)
 	}
+
 	return img
 }
 
@@ -161,15 +177,19 @@ func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
 	b := max(beats, c.StartBeat)
 	radius = c.R * (1 + growthPerBeat*(b-c.StartBeat))
 	alpha = initialOpacity
+
 	if t > c.End {
 		if c.Fade <= 0 {
 			return radius, 0
 		}
+
 		alpha = initialOpacity * (1 - float64(t-c.End)/float64(c.Fade))
+
 		if alpha < 0 {
 			alpha = 0
 		}
 	}
+
 	return radius, alpha
 }
 
@@ -178,19 +198,25 @@ func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
 // alpha, so one mask serves all colors and fade levels (spec §8).
 func (s *Scene) stamp(dst *image.RGBA, c Circle, r, alpha float64) {
 	qr := int(math.Round(r))
+
 	if qr < 1 {
 		qr = 1
 	}
+
 	m := s.mask(qr)
 	pad := qr + 1
+
 	// The stamp is pinned to whole pixels: the effective center lands at
 	// (round(X), round(Y)), an invisible ≤0.5px shift at PoC radii.
 	px, py := int(math.Round(c.X))-pad, int(math.Round(c.Y))-pad
 	rect := image.Rect(px, py, px+m.Bounds().Dx(), py+m.Bounds().Dy()).Intersect(dst.Bounds())
+
 	if rect.Empty() {
 		return
 	}
+
 	mp := image.Pt(rect.Min.X-px, rect.Min.Y-py)
+
 	// The fade rides on the source color's alpha. NRGBA, not RGBA: RGBA is
 	// already-premultiplied, so an alpha < 0xFF there would draw at full
 	// strength; NRGBA premultiplies on conversion and blends correctly.
@@ -206,6 +232,7 @@ func (s *Scene) mask(qr int) *image.Alpha {
 	if m, ok := s.masks[qr]; ok {
 		return m
 	}
+
 	pad := qr + 1 // one pixel past the rim's outer edge
 	size := 2*pad + 1
 	m := image.NewAlpha(image.Rect(0, 0, size, size))
@@ -213,28 +240,36 @@ func (s *Scene) mask(qr int) *image.Alpha {
 	inner, outer := (r-0.75)*(r-0.75), (r+0.75)*(r+0.75)
 	or := math.Sqrt(outer)
 	ramp := or - math.Sqrt(inner)
+
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
 			dx, dy := float64(x-pad), float64(y-pad)
 			d2 := dx*dx + dy*dy
+
 			if d2 >= outer {
 				continue
 			}
+
 			cov := 1.0
+
 			if d2 > inner {
 				cov = (or - math.Sqrt(d2)) / ramp
 			}
+
 			m.SetAlpha(x, y, color.Alpha{A: uint8(math.Round(cov * 255))})
 		}
 	}
+
 	if len(m.Pix) <= maxMaskCacheBytes {
 		if s.maskBytes+len(m.Pix) > maxMaskCacheBytes {
 			clear(s.masks)
 			s.maskBytes = 0
 		}
+
 		s.masks[qr] = m
 		s.maskBytes += len(m.Pix)
 	}
+
 	return m
 }
 
@@ -249,32 +284,49 @@ type AudioInput struct {
 // 60 fps h264 mp4, optionally with AAC audio (spec §8-9). If non-nil, progress receives the number
 // of frames submitted after each successful write. Returning an error stops
 // encoding. A successful return from Encode confirms encoder finalization.
-func Encode(outPath string, frames int, scene *Scene, audio *AudioInput, progress func(int) error) error {
+func Encode(
+	outPath string,
+	frames int,
+	scene *Scene,
+	audio *AudioInput,
+	progress func(int) error,
+) error {
 	args := []string{"-y",
 		"-f", "rawvideo", "-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", Width, Height), "-r", fmt.Sprint(FPS),
 		"-i", "pipe:0",
 	}
+
 	if audio != nil {
 		duration := float64(frames) / FPS
 		filter := "asetpts=PTS-STARTPTS"
+
 		if audio.Start < 0 {
-			filter += fmt.Sprintf(",atrim=start=%.9f,asetpts=PTS-STARTPTS", -audio.Start.Seconds())
+			filter += fmt.Sprintf(
+				",atrim=start=%.9f,asetpts=PTS-STARTPTS",
+				-audio.Start.Seconds(),
+			)
 		} else if audio.Start > 0 {
 			// adelay uses milliseconds; all=1 applies the delay to every channel.
-			filter += fmt.Sprintf(",adelay=delays=%.6f:all=1", audio.Start.Seconds()*1000)
+			filter += fmt.Sprintf(
+				",adelay=delays=%.6f:all=1",
+				audio.Start.Seconds()*1000,
+			)
 		}
+
 		filter += fmt.Sprintf(",apad,atrim=duration=%.9f", duration)
 		args = append(args, "-i", audio.Path,
 			"-map", "0:v:0", "-map", "1:a:0", "-af", filter,
 			"-c:a", "aac", "-b:a", "192k", "-t", fmt.Sprintf("%.9f", duration))
 	}
+
 	args = append(args, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", outPath)
 	cmd := exec.Command("ffmpeg", args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("ffmpeg stdin: %w", err)
 	}
+
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
@@ -283,22 +335,33 @@ func Encode(outPath string, frames int, scene *Scene, audio *AudioInput, progres
 
 	w := bufio.NewWriterSize(stdin, 1<<20)
 	var werr error
+
 	for i := 0; i < frames && werr == nil; i++ {
 		_, werr = w.Write(scene.Frame(i).Pix)
 		if werr == nil && progress != nil {
 			werr = progress(i + 1)
 		}
 	}
+
 	if werr == nil {
 		werr = w.Flush()
 	}
+
 	stdin.Close()
+
 	if err := cmd.Wait(); err != nil && werr == nil {
 		werr = fmt.Errorf("ffmpeg: %w", err)
 	}
+
 	if werr != nil {
-		return fmt.Errorf("encoding %s: %w\nffmpeg output: %s", outPath, werr, stderrTail(&stderr))
+		return fmt.Errorf(
+			"encoding %s: %w\nffmpeg output: %s",
+			outPath,
+			werr,
+			stderrTail(&stderr),
+		)
 	}
+
 	return nil
 }
 
@@ -307,8 +370,10 @@ func Encode(outPath string, frames int, scene *Scene, audio *AudioInput, progres
 func stderrTail(b *bytes.Buffer) []byte {
 	const max = 1000
 	out := b.Bytes()
+
 	if len(out) > max {
 		out = out[len(out)-max:]
 	}
+
 	return bytes.TrimSpace(out)
 }

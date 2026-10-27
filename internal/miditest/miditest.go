@@ -17,10 +17,12 @@ func VLQ(n int) []byte {
 	var buf [4]byte
 	i := len(buf) - 1
 	buf[i] = byte(n & 0x7F)
+
 	for n >>= 7; n > 0; n >>= 7 {
 		i--
 		buf[i] = byte(n&0x7F) | 0x80
 	}
+
 	return buf[i:]
 }
 
@@ -29,7 +31,14 @@ func NoteOff(key int) []byte     { return []byte{0x80, byte(key), 0} }
 
 // Tempo is a tempo-change meta event with the given µs per quarter note.
 func Tempo(usPerQuarter int) []byte {
-	return []byte{0xFF, 0x51, 0x03, byte(usPerQuarter >> 16), byte(usPerQuarter >> 8), byte(usPerQuarter)}
+	return []byte{
+		0xFF,
+		0x51,
+		0x03,
+		byte(usPerQuarter >> 16),
+		byte(usPerQuarter >> 8),
+		byte(usPerQuarter),
+	}
 }
 
 // EOT is the end-of-track meta event.
@@ -38,12 +47,15 @@ var EOT = []byte{0xFF, 0x2F, 0x00}
 // Track packs events into an MTrk chunk.
 func Track(evs ...Ev) []byte {
 	var body []byte
+
 	for _, e := range evs {
 		body = append(body, VLQ(e.Delta)...)
 		body = append(body, e.Msg...)
 	}
+
 	out := []byte("MTrk")
 	out = binary.BigEndian.AppendUint32(out, uint32(len(body)))
+
 	return append(out, body...)
 }
 
@@ -55,8 +67,10 @@ func SMF(format, division uint16, tracks ...[]byte) []byte {
 	out = binary.BigEndian.AppendUint16(out, format)
 	out = binary.BigEndian.AppendUint16(out, uint16(len(tracks)))
 	out = binary.BigEndian.AppendUint16(out, division)
+
 	for _, tr := range tracks {
 		out = append(out, tr...)
 	}
+
 	return out
 }

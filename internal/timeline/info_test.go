@@ -16,21 +16,32 @@ func TestInfo_DefaultsAndOriginalDuration(t *testing.T) {
 		miditest.E(0, miditest.EOT),
 	)))
 	info := tl.Info
+
 	if info.Duration >= tl.Notes[0].End || info.Duration != 1041*time.Microsecond {
-		t.Errorf("original duration = %v, clamped note end = %v", info.Duration, tl.Notes[0].End)
+		t.Errorf(
+			"original duration = %v, clamped note end = %v",
+			info.Duration,
+			tl.Notes[0].End,
+		)
 	}
+
 	if info.Tempo != 120 || !info.DefaultTempo || info.TempoChanges != 0 || info.Notes != 1 {
 		t.Fatalf("unexpected default metadata: %+v", info)
 	}
+
 	var out bytes.Buffer
+
 	if err := info.Write(&out, "short.mid", 1750*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, want := range []string{
 		"MIDI: short.mid", "MIDI duration: 1ms", "Video duration: 1.75s",
-		"Tempo: 120.00 BPM (default); 0 changes", "Format: 0; tracks: 1; ticks per quarter note: 480",
+		"Tempo: 120.00 BPM (default); 0 changes",
+		"Format: 0; tracks: 1; ticks per quarter note: 480",
 		"Channels with notes: 1; notes: 1; pitch range (MIDI): 60–60",
-		"Time signature: not specified", "Channel 1: 1 notes; pitch range (MIDI): 60–60; instrument not specified",
+		"Time signature: not specified",
+		"Channel 1: 1 notes; pitch range (MIDI): 60–60; instrument not specified",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in summary:\n%s", want, out.String())
@@ -68,24 +79,35 @@ func TestInfo_TracksChannelsAndChanges(t *testing.T) {
 		),
 	))
 	info := tl.Info
-	if info.Tracks != 3 || len(info.Channels) != 2 || info.Notes != 4 || info.Duration != 1500*time.Millisecond {
+
+	if info.Tracks != 3 || len(info.Channels) != 2 || info.Notes != 4 ||
+		info.Duration != 1500*time.Millisecond {
 		t.Fatalf("unexpected file counts or duration: %+v", info)
 	}
-	if info.Tempo != 120 || info.DefaultTempo || info.MinTempo != 60 || info.MaxTempo != 120 || info.TempoChanges != 1 {
+
+	if info.Tempo != 120 || info.DefaultTempo || info.MinTempo != 60 || info.MaxTempo != 120 ||
+		info.TempoChanges != 1 {
 		t.Errorf("unexpected tempo summary: %+v", info)
 	}
-	if c := info.Channels[0]; c.Number != 3 || c.Notes != 3 || c.MinKey != 48 || c.MaxKey != 72 {
+
+	if c := info.Channels[0]; c.Number != 3 || c.Notes != 3 || c.MinKey != 48 ||
+		c.MaxKey != 72 {
 		t.Errorf("channel 3 summary = %+v", c)
 	}
+
 	var out bytes.Buffer
+
 	if err := info.Write(&out, "multi.mid", 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
+
 	for _, want := range []string{
 		"Tempo: 120.00 BPM; range 60.00–120.00 BPM; 1 changes",
 		"Time signatures: 3/4 at 0s", `Track 2: "Piano"; instrument "Keys"`,
 		`Channel 3: 3 notes; pitch range (MIDI): 48–72; instrument "Keys"; program 0 (GM:`,
-		"program 40 (GM:", "at 500ms", "Channel 10: 1 notes; pitch range (MIDI): 36–36; GM percussion channel",
+		"program 40 (GM:",
+		"at 500ms",
+		"Channel 10: 1 notes; pitch range (MIDI): 36–36; GM percussion channel",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in summary:\n%s", want, out.String())
@@ -96,10 +118,15 @@ func TestInfo_TracksChannelsAndChanges(t *testing.T) {
 func TestInfo_NoNotes(t *testing.T) {
 	tl := read(t, miditest.SMF(0, 480, miditest.Track(miditest.E(0, miditest.EOT))))
 	var out bytes.Buffer
+
 	if err := tl.Info.Write(&out, "empty.mid", time.Second/60); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Channels with notes: 0; notes: 0; pitch range (MIDI): none") {
+
+	if !strings.Contains(
+		out.String(),
+		"Channels with notes: 0; notes: 0; pitch range (MIDI): none",
+	) {
 		t.Errorf("unexpected empty summary: %s", out.String())
 	}
 }
