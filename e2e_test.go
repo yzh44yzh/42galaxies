@@ -721,7 +721,7 @@ func TestEndToEnd_Chord(t *testing.T) {
 }
 
 // Acceptance (spec §10): render the sample through the CLI at reduced
-// 640×360 resolution. x-mass-song-2023.mid has 378 notes on two channels at
+// 640×360 resolution. x-mass-song-2023.mid has 264 notes on two channels at
 // 120 BPM. The final sustain ends at 88s, followed by a three-beat (1.5s)
 // fade; with the 0.5s lead-in, the video lasts 90s (5400 frames).
 func TestEndToEnd_XMassSong2023Sample(t *testing.T) {

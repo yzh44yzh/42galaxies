@@ -5,10 +5,17 @@ AUDIO ?=
 AUDIO_OFFSET ?= 0
 AUDIO_FLAGS = $(if $(strip $(AUDIO)),--audio "$(AUDIO)" --audio-offset "$(AUDIO_OFFSET)")
 
-.PHONY: build render prerender
+.PHONY: build check check-style render prerender
 
 build:
 	go build -o 42galaxies .
+
+check: check-style
+	go vet ./...
+	go test ./... -count=1
+
+check-style:
+	bash scripts/check-style.sh
 
 render: build
 	./42galaxies "$(SAMPLE)" -o "$(OUTPUT)" --animation "$(ANIMATION)" $(AUDIO_FLAGS)

@@ -97,9 +97,13 @@ make render ANIMATION=top-motion
 make prerender          # first 20 seconds, saved to preview.mp4
 make prerender ANIMATION=top-motion
 make prerender AUDIO=samples/x-mass-song-2023.wav AUDIO_OFFSET=-0.2
-go test ./... -count=1   # end-to-end tests need ffmpeg on PATH
+make check              # style, vet, and tests; end-to-end tests use ffmpeg and ffprobe
+make check-style        # gofmt and 100-column limit, with tabs expanded to eight columns
 ```
 
 `make render` and `make prerender` build the app first. Override `SAMPLE`, `OUTPUT`, or `ANIMATION`
 to render another file, change the output path, or select an animation type.
 Set `AUDIO` and optionally `AUDIO_OFFSET` to add aligned audio to either target.
+
+Style checks require Bash, Git, `expand`, and `awk`, and cover tracked and unignored new Go files.
+Logical-block separation remains a review check.

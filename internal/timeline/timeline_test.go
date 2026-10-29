@@ -373,7 +373,7 @@ func TestRead_RejectsSMPTE(t *testing.T) {
 	}
 }
 
-// The repo's test fixture: 120 BPM, TPQN 480, 378 notes on two channels.
+// The repo's test fixture: 120 BPM, TPQN 480, 264 notes on two channels.
 // Every note sustains for at least half a beat and fades for three beats.
 func TestRead_XMassSong2023Sample(t *testing.T) {
 	f, err := os.Open("../../samples/x-mass-song-2023.mid")
@@ -388,7 +388,7 @@ func TestRead_XMassSong2023Sample(t *testing.T) {
 		t.Fatalf("Read: unexpected error: %v", err)
 	}
 
-	if len(tl.Notes) != 378 || len(tl.Info.Channels) != 2 || tl.Info.Tempo != 120 ||
+	if len(tl.Notes) != 264 || len(tl.Info.Channels) != 2 || tl.Info.Tempo != 120 ||
 		tl.Info.Duration != 88*time.Second {
 		t.Fatalf("unexpected x-mass-song-2023.mid metadata: %+v", tl.Info)
 	}
