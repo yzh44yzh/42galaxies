@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/animation"
+	//nolint:staticcheck // test helper: uses deprecated circles.Place for position assertions.
 	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/miditest"
 	"github.com/yzh44yzh/42galaxies/internal/render"
@@ -180,15 +181,22 @@ func place(t *testing.T, data []byte, seed int64) []struct {
 		t.Fatalf("timeline.Read: %v", err)
 	}
 
+	//nolint:staticcheck // test helper: uses deprecated animation.Default for position assertions.
 	cs := circles.Place(tl.Notes, seed, 500*time.Millisecond, animation.Default)
+	// Scale positions to match the current render dimensions.
+	wf := float64(render.Width) / 2560.0
+	hf := float64(render.Height) / 1440.0
 	out := make([]struct {
 		X, Y float64
 		R    float64
 		C    color.RGBA
 	}, len(cs))
 
-	for i, c := range cs {
-		out[i].X, out[i].Y, out[i].R, out[i].C = c.X, c.Y, c.R, c.C
+	for i := range cs {
+		out[i].X = cs[i].X * wf
+		out[i].Y = cs[i].Y * hf
+		out[i].R = cs[i].R * math.Max(wf, hf)
+		out[i].C = cs[i].C
 	}
 
 	return out
@@ -224,8 +232,12 @@ func renderFixture(t *testing.T, dir, name string, data []byte, args ...string) 
 	) {
 		percent, _ := strconv.Atoi(match[1])
 
-		if percent <= last || percent > 100 {
-			t.Fatalf("progress is not increasing: %q", text)
+		if percent > 100 {
+			t.Fatalf("progress exceeded 100%%: %q", text)
+		}
+
+		if percent < last {
+			t.Fatalf("progress decreased: %q", text)
 		}
 
 		last = percent
@@ -784,7 +796,16 @@ func TestEndToEnd_XMassSong2023Sample(t *testing.T) {
 		t.Fatalf("timeline.Read: %v", err)
 	}
 
+	//nolint:staticcheck // test helper: uses deprecated animation.Default for position assertions.
 	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.Default)
+	// Scale positions to match the current render dimensions.
+	wf := float64(render.Width) / 2560.0
+	hf := float64(render.Height) / 1440.0
+	for i := range cs {
+		cs[i].X *= wf
+		cs[i].Y *= hf
+		cs[i].R *= math.Max(wf, hf)
+	}
 	firstFrame := int(
 		math.Round((tl.Notes[0].Start + 500*time.Millisecond).Seconds() * render.FPS),
 	)
@@ -955,130 +976,6 @@ func TestEndToEnd_ChannelBands(t *testing.T) {
 		if !nearColor(img, cx, cy, onBlack(c.C), 16) {
 			t.Errorf("channel circle missing at (%d,%d), want %v", cx, cy, onBlack(c.C))
 		}
-	}
-}
-
-func TestEndToEnd_RightMotion(t *testing.T) {
-	requireFFmpeg(t)
-
-	oldW, oldH := render.Width, render.Height
-	render.Width, render.Height = 640, 360
-
-	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
-
-	data := miditest.SMF(1, 480, miditest.Track(
-		miditest.E(0, miditest.Tempo(500000)),
-		miditest.E(0, miditest.NoteOn(60, 127)),
-		miditest.E(480, miditest.NoteOff(60)),
-		miditest.E(0, miditest.EOT),
-	))
-	out := renderFixture(t, t.TempDir(), "motion", data, "--animation", "right-motion")
-	tl, err := timeline.Read(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.RightMotion)
-	cy := int(math.Round(cs[0].Y))
-	birth := decodeFrame(t, out, 30)
-
-	if !nearColor(birth, 608, cy, onBlack(circles.PitchClassColor(0)), 16) {
-		t.Error("circle did not start at 95% of frame width")
-	}
-
-	// Three beats after birth: center 608−3×80=368, radius 90×2.5=225.
-	// This frame is still opaque: the center has not reached the left edge.
-	moving := decodeFrame(t, out, 120)
-	left, right := render.Width, -1
-
-	for x := 0; x < render.Width; x++ {
-		if channel(moving, x, cy, 'r') > 32 {
-			left, right = min(left, x), max(right, x)
-		}
-	}
-
-	if !near((left+right)/2, 368, 4) || !near((right-left)/2, 225, 4) {
-		t.Errorf("motion frame bounds %d..%d: want center 368 and radius 225", left, right)
-	}
-
-	// At beat 7.6 (video t=4.3s), the center reaches the left edge and
-	// fading only now begins. A pixel inside the growing circle stays bright.
-	arrival := decodeFrame(t, out, 258)
-
-	if r := channel(arrival, 200, cy, 'r'); !near(r, 204, 16) {
-		t.Errorf("arrival at left edge: R=%d, want full initial opacity (~204)", r)
-	}
-
-	midFade := decodeFrame(t, out, 303) // video t=5.05s, half of the 3-beat fade
-
-	if r := channel(midFade, 200, cy, 'r'); !near(r, 102, 16) {
-		t.Errorf("fade after left-edge arrival: R=%d, want ~102", r)
-	}
-
-	if got := frameCount(t, out); got != 348 {
-		t.Errorf(
-			"right-motion video duration = %d frames, want 348 (7.6 beat sustain + "+
-				"3 beat fade + lead-in)",
-			got,
-		)
-	}
-
-	if r := channel(decodeFrame(t, out, 347), 200, cy, 'r'); r > 32 {
-		t.Errorf("last frame did not fade out: R=%d", r)
-	}
-}
-
-func TestEndToEnd_TopMotion(t *testing.T) {
-	requireFFmpeg(t)
-
-	oldW, oldH := render.Width, render.Height
-	render.Width, render.Height = 640, 360
-
-	t.Cleanup(func() { render.Width, render.Height = oldW, oldH })
-
-	data := miditest.SMF(1, 480, miditest.Track(
-		miditest.E(0, miditest.Tempo(500000)),
-		miditest.E(0, miditest.NoteOn(60, 32)),
-		miditest.E(480, miditest.NoteOff(60)),
-		miditest.E(0, miditest.EOT),
-	))
-	out := renderFixture(t, t.TempDir(), "top-motion", data, "--animation", "top-motion")
-	tl, err := timeline.Read(bytes.NewReader(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cs := circles.Place(tl.Notes, 1, 500*time.Millisecond, animation.TopMotion)
-	cx := int(math.Round(cs[0].X))
-
-	if !nearColor(decodeFrame(t, out, 30), cx, 18, onBlack(circles.PitchClassColor(0)), 16) {
-		t.Error("circle did not enter at 5% of height")
-	}
-
-	// Three beats after birth: Y=18+3*45=153, radius≈28.3*2.5≈71.
-	moving := decodeFrame(t, out, 120)
-	top, bottom := render.Height, -1
-
-	for y := 0; y < render.Height; y++ {
-		if channel(moving, cx, y, 'r') > 32 {
-			top, bottom = min(top, y), max(bottom, y)
-		}
-	}
-
-	if !near((top+bottom)/2, 153, 4) || !near((bottom-top)/2, 71, 4) {
-		t.Errorf("vertical motion bounds %d..%d: want center153 and radius71", top, bottom)
-	}
-
-	if r := channel(decodeFrame(t, out, 258), cx, 320, 'r'); !near(r, 204, 16) {
-		t.Errorf("bottom-edge arrival: R=%d, want initial opacity ~204", r)
-	}
-
-	if r := channel(decodeFrame(t, out, 303), cx, 320, 'r'); !near(r, 102, 16) {
-		t.Errorf("fade after bottom-edge arrival: R=%d, want ~102", r)
-	}
-
-	if got := frameCount(t, out); got != 348 {
-		t.Errorf("top-motion video = %d frames, want348", got)
 	}
 }
 

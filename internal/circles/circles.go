@@ -1,5 +1,7 @@
-// Package circles maps notes to the circles they spawn: target radius from
-// velocity, color from pitch class, position from a seeded RNG (spec §6).
+// Package circles maps notes to circles — deprecated. Use the animation
+// interface instead.
+//
+// Deprecated: use the animation interface.
 package circles
 
 import (
@@ -9,7 +11,6 @@ import (
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/animation"
-	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
@@ -31,28 +32,41 @@ func PitchClassColor(pc uint8) color.RGBA {
 	return color.RGBA{r, g, b, 0xFF}
 }
 
+// Circle is one circle in the scene with its full lifecycle (spec §5): born
+// at Start with target radius R, growing through sustain and fade,
+// and removed when fully transparent.
+type Circle struct {
+	Animation animation.Type // placement and motion policy
+	X, Y      float64        // center, pixels
+	R         float64        // target radius (radius at birth), pixels
+	C         color.RGBA     // fill color, opaque
+
+	// Lifecycle on the video timeline (lead-in included): birth at Start,
+	// Effective sustain ends at End (fade starts), fade 0.8→0 over Fade;
+	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
+	// the song beats (ticks/TPQN) at birth/effective sustain end.
+	// Growth at time t follows the beats elapsed since StartBeat,
+	// including beats during the fade (spec §5).
+	Lifecycle
+}
+
+// Lifecycle is a circle's span on the video timeline: the note's lifecycle
+// shifted by the lead-in. Aliased from the timeline package.
+type Lifecycle = timeline.Lifecycle
+
 // Place births one circle per note: the note's lifecycle shifted onto the
 // video timeline by the lead-in, color from pitch class, target radius from
 // velocity scaled to the channel band height, and a uniform-random position
 // vertically inside that band at birth, drawn from a seeded RNG (spec §5-6).
-// Default uses random X fully in-frame; RightMotion fixes X at 95% of width,
-// allowing initial clipping at the right edge. Both consume the same RNG
-// draws so seed and Y positions remain consistent across animation types.
-// Default and RightMotion use fixed equal-height bands in channel-number order;
-// TopMotion uses equal-width columns in right-to-left channel order, random
-// X within column margins, and fixed Y at 5% of height. Growth can extend
-// beyond any band or column. Place does
-// NOT sort: render.NewScene owns the birth-order sort for painter's-order
-// compositing (spec §7). The RNG draws positions in the input order, so
-// pass notes in a deterministic order (timeline.Read returns them sorted by
-// start time) and a given seed always yields the same layout.
+// Place does NOT sort: render.NewScene owns the birth-order sort for
+// painter's-order compositing (spec §7).
 func Place(
 	notes []timeline.Note,
 	seed int64,
 	leadIn time.Duration,
 	kind animation.Type,
-) []render.Circle {
-	cs := make([]render.Circle, len(notes))
+) []Circle {
+	cs := make([]Circle, len(notes))
 
 	if len(notes) == 0 {
 		return cs
@@ -74,30 +88,32 @@ func Place(
 		}
 	}
 
-	bandHeight := float64(render.Height) / float64(count)
+	bandHeight := float64(1440) / float64(count)
 	rng := rand.New(rand.NewSource(seed))
 
 	for i, n := range notes {
-		r := TargetRadius(n.Vel, render.Height) / float64(count)
+		r := TargetRadius(n.Vel, 1440) / float64(count)
 		top := float64(bands[n.Channel]) * bandHeight
 		randomX, randomY := rng.Float64(), rng.Float64()
-		cs[i] = render.Circle{
+		cs[i] = Circle{
 			Animation: kind,
 			Lifecycle: n.Shifted(leadIn),
 			R:         r,
 			C:         PitchClassColor(n.Key % 12),
-			X:         r + randomX*(float64(render.Width)-2*r),
+			X:         r + randomX*(float64(2560)-2*r),
 			Y:         top + r + randomY*(bandHeight-2*r),
 		}
 
 		switch kind {
+		//nolint:staticcheck // deprecated circles package uses deprecated animation types.
 		case animation.RightMotion:
-			cs[i].X = animation.RightMotionStartX * float64(render.Width)
+			cs[i].X = 0.95 * 2560
+		//nolint:staticcheck // deprecated circles package uses deprecated animation types.
 		case animation.TopMotion:
-			columnWidth := float64(render.Width) / float64(count)
+			columnWidth := float64(2560) / float64(count)
 			left := float64(count-1-bands[n.Channel]) * columnWidth
 			cs[i].X = left + r + randomX*(columnWidth-2*r)
-			cs[i].Y = animation.TopMotionStartY * float64(render.Height)
+			cs[i].Y = 0.05 * 1440
 		}
 	}
 

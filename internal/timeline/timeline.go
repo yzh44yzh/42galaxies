@@ -262,3 +262,19 @@ func (t *Timeline) BeatsAt(d time.Duration) float64 {
 
 	return float64(tick) / float64(t.tpqn)
 }
+
+// VideoEnd returns the moment the last note has fully faded, shifted by
+// leadIn. If there are no notes, returns zero.
+func (t *Timeline) VideoEnd(leadIn time.Duration) time.Duration {
+	var end time.Duration
+
+	for _, n := range t.Notes {
+		e := n.End + n.Fade
+
+		if e > end {
+			end = e
+		}
+	}
+
+	return end + leadIn
+}

@@ -1,7 +1,7 @@
-// 42galaxies renders a Standard MIDI File into an MP4 of animated
-// circles in sync with the music (docs/poc-spec.md). Circles are born at
-// their notes, grow while sustained, fade after NoteOff, and the video ends
-// when the last circle has fully faded.
+// 42galaxies renders a Standard MIDI File into an MP4 of animated shapes in
+// sync with the music (docs/poc-spec.md). Shapes are born at their notes,
+// grow while sustained, fade after NoteOff, and the video ends when the last
+// shape has fully faded.
 package main
 
 import (
@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/animation"
-	"github.com/yzh44yzh/42galaxies/internal/circles"
 	"github.com/yzh44yzh/42galaxies/internal/render"
 	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
@@ -43,9 +42,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 	animationName := fs.String(
 		"animation",
 		"default",
-		"animation type: default|right-motion|top-motion",
+		"animation type: default",
 	)
-	seed := fs.Int64("seed", 1, "RNG seed for circle placement")
+	seed := fs.Int64("seed", 1, "RNG seed for shape placement (reserved)")
 	background := fs.String("background", "black", "background fill: black|white")
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 
@@ -54,8 +53,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(
 			stderr,
 			"usage: 42galaxies input.mid -o out.mp4 [--audio file] [--audio-offset "+
-				"seconds] [--prerender] [--animation "+
-				"default|right-motion|top-motion] [--seed N] [--background "+
+				"seconds] [--prerender] [--animation default] [--seed N] [--background "+
 				"black|white] [--lead-in 0.5]",
 		)
 		//nolint:errcheck
@@ -97,9 +95,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("missing required -o output path")
 	}
 
-	animationType, err := animation.Parse(*animationName)
-	if err != nil {
-		return err
+	if *animationName != "default" {
+		return fmt.Errorf("invalid --animation %q: want default", *animationName)
 	}
 
 	var bg color.RGBA
@@ -174,18 +171,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	tl.SustainAtLeast(animationType.MinimumSustainBeats())
 	leadInDur := time.Duration(*leadIn * float64(time.Second))
-	cs := circles.Place(tl.Notes, *seed, leadInDur, animationType)
 
-	// The scene's growth clock runs on song beats: video time minus lead-in
-	// through the inverse tempo map.
-	beatsAt := func(vt time.Duration) float64 { return tl.BeatsAt(vt - leadInDur) }
-	scene := render.NewScene(cs, bg, beatsAt)
+	// Create the animation.
+	anim := &animation.DefaultAnim{}
 
-	// The video ends when the last circle has fully faded — no fixed tail
-	// (spec §4).
-	length := scene.VideoEnd()
+	// Compute video end time (for frame count).
+	videoEnd := tl.VideoEnd(leadInDur)
+	length := videoEnd
 
 	if length <= 0 {
 		length = leadInDur // no notes: a bare lead-in of background
@@ -214,21 +207,30 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("writing rendering progress: %w", err)
 	}
 
-	lastPercent := 0
-	progress := func(done int) error {
+	// Initialize animation with config.
+	beatsAt := func(vt time.Duration) float64 { return tl.BeatsAt(vt - leadInDur) }
+	anim.Init(animation.Config{
+		Width:   render.Width,
+		Height:  render.Height,
+		FPS:     render.FPS,
+		Seed:    *seed,
+		LeadIn:  leadInDur,
+		BeatsAt: beatsAt,
+	})
+
+	// Process all notes.
+	for _, note := range tl.Notes {
+		anim.Process(note)
+	}
+
+	// Render.
+	if err := render.Encode(*out, frames, anim, bg, audio, func(done int) error {
 		percent := min(done*100/frames, 99)
 
-		if percent == lastPercent {
-			return nil
-		}
-
-		lastPercent = percent
 		_, err := fmt.Fprintf(stdout, "\rRendering: %d%%", percent)
 
 		return err
-	}
-
-	if err := render.Encode(*out, frames, scene, audio, progress); err != nil {
+	}); err != nil {
 		//nolint:errcheck // end progress line before error on stderr.
 		fmt.Fprintln(stdout) // end the progress line before the error on stderr
 

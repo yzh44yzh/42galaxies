@@ -1,6 +1,5 @@
-// Package render draws the circle scene frame by frame and encodes the
-// frames into an h264 mp4 with optional AAC audio via an ffmpeg subprocess
-// (spec §8).
+// Package render draws shapes frame by frame and encodes the frames into an
+// h264 mp4 with optional AAC audio via an ffmpeg subprocess (spec §8).
 package render
 
 import (
@@ -12,11 +11,9 @@ import (
 	"image/draw"
 	"math"
 	"os/exec"
-	"sort"
 	"time"
 
 	"github.com/yzh44yzh/42galaxies/internal/animation"
-	"github.com/yzh44yzh/42galaxies/internal/timeline"
 )
 
 // Output parameters (spec §9). Var, not const, so tests can render smaller
@@ -31,185 +28,39 @@ const FPS = 60
 
 // FrameCount is the frame-quantized length of a video: the video covers its
 // full duration, so a fractional frame count rounds up — the video ends when
-// the last circle has fully faded, not up to half a frame before it
+// the last shape has fully faded, not up to half a frame before it
 // (spec §4). Frame N shows time t = N/60 s.
 func FrameCount(d time.Duration) int {
 	return int(math.Ceil(d.Seconds() * FPS))
 }
 
-// frameAt is the frame showing time t: note events snap to the nearest frame
-// (max visual timing error ±8.3 ms, spec §4).
-func frameAt(t time.Duration) int {
-	return int(math.Round(t.Seconds() * FPS))
-}
-
-// Lifecycle is a circle's span on the video timeline: the note's lifecycle
-// shifted by the lead-in. Aliased from the timeline package so a note's
-// lifecycle carries onto its circle without a field-by-field copy.
-type Lifecycle = timeline.Lifecycle
-
-// Circle is one circle in the scene with its full lifecycle (spec §5): born
-// at Start with target radius R, growing through sustain and fade,
-// and removed when fully transparent. Start is
-// frame-quantized at render time: the circle first appears on the frame
-// nearest to Start.
-type Circle struct {
-	Animation animation.Type // placement and motion policy
-	X, Y      float64        // center, pixels
-	R         float64        // target radius (radius at birth), pixels
-	C         color.RGBA     // fill color, opaque
-
-	// Lifecycle on the video timeline (lead-in included): birth at Start,
-	// Effective sustain ends at End (fade starts), fade 0.8→0 over Fade;
-	// Fade ≤ 0 removes the circle right after End. StartBeat/EndBeat are
-	// the song beats (ticks/TPQN) at birth/effective sustain end.
-	// Growth at time t follows the beats elapsed since StartBeat,
-	// including beats during the fade (spec §5).
-	Lifecycle
-}
-
-// growthPerBeat is how much of its target radius a circle gains
-// per beat (spec §5). Tunable.
-const growthPerBeat = 0.5
-
-// initialOpacity lets underlying circles show through from birth (spec §5).
-const initialOpacity = 0.8
-
-// Larger, longer-lived circles must not retain every radius stamp indefinitely.
+// Larger, longer-lived particles must not retain every radius stamp
+// indefinitely.
 const maxMaskCacheBytes = 64 << 20
 
-// Scene is a set of circles over a solid background, drawn frame by frame
-// (spec §7-8).
-type Scene struct {
-	circles   []Circle
-	birth     []int // birth frame per circle, parallel to circles
-	bg        color.RGBA
-	masks     map[int]*image.Alpha // radius quantized to 1px → stamp mask
-	beatsAt   func(time.Duration) float64
-	maskBytes int
+// masks caches antialiased circle stamps keyed by quantized radius.
+var masks = map[int]*image.Alpha{}
+
+// maskBytes tracks the total bytes in the mask cache.
+var maskBytes int
+
+// drawContext implements animation.DrawContext with antialiased drawing.
+type drawContext struct {
+	img *image.RGBA
 }
 
-// NewScene returns a Scene drawing circles over bg. The scene owns the
-// birth-order invariant: it stably sorts a copy of circles by birth time,
-// so later-born circles composite on top (painter's order, spec §7).
-// beatsAt maps video time to song beats (the inverse tempo map) and drives
-// growth and motion; nil means neither growth nor motion.
-func NewScene(circles []Circle, bg color.RGBA, beatsAt func(time.Duration) float64) *Scene {
-	cs := make([]Circle, len(circles))
-	copy(cs, circles)
-	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Start < cs[j].Start })
-
-	s := &Scene{circles: cs, bg: bg, masks: map[int]*image.Alpha{}, beatsAt: beatsAt}
-
-	if s.beatsAt == nil {
-		s.beatsAt = func(time.Duration) float64 { return 0 }
-	}
-
-	s.birth = make([]int, len(cs))
-
-	for i, c := range cs {
-		s.birth[i] = frameAt(c.Start)
-	}
-
-	return s
-}
-
-// VideoEnd is the moment the last circle has fully faded; the video ends
-// there, with no fixed tail (spec §4).
-func (s *Scene) VideoEnd() time.Duration {
-	var end time.Duration
-
-	for _, c := range s.circles {
-		if e := c.goneAt(); e > end {
-			end = e
-		}
-	}
-
-	return end
-}
-
-// goneAt is the moment the circle has fully faded: sustained until End,
-// then the fade runs out over Fade (spec §5).
-func (c Circle) goneAt() time.Duration {
-	return c.End + c.Fade
-}
-
-// Frame renders frame f: the background plus every circle alive at f, in
-// painter's order (spec §4, §7). Each call returns a fresh image.
-func (s *Scene) Frame(f int) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, Width, Height))
-	draw.Draw(img, img.Bounds(), image.NewUniform(s.bg), image.Point{}, draw.Src)
-	t := time.Duration(f) * time.Second / FPS
-	beats := s.beatsAt(t)
-
-	for i, c := range s.circles {
-		if s.birth[i] > f {
-			break
-		}
-
-		r, alpha := c.state(beats, t)
-
-		if alpha <= 0 {
-			continue // fully faded: removed (spec §5)
-		}
-
-		switch c.Animation {
-		case animation.RightMotion:
-			// Evaluate from birth on each frame, including through the fade.
-			// All circles travel one screen width every eight song beats.
-			c.X -= float64(Width) * max(beats-c.StartBeat, 0) /
-				animation.RightMotionBeatsAcross
-		case animation.TopMotion:
-			c.Y += float64(Height) * max(beats-c.StartBeat, 0) /
-				animation.TopMotionBeatsAcross
-		}
-
-		s.stamp(img, c, r, alpha)
-	}
-
-	return img
-}
-
-// state evaluates growth of +50% of target radius per beat through sustain
-// and fade, with a linear alpha ramp 0.8→0 after sustain (spec §5).
-// beats is the song time in beats.
-func (c Circle) state(beats float64, t time.Duration) (radius, alpha float64) {
-	b := max(beats, c.StartBeat)
-	radius = c.R * (1 + growthPerBeat*(b-c.StartBeat))
-	alpha = initialOpacity
-
-	if t > c.End {
-		if c.Fade <= 0 {
-			return radius, 0
-		}
-
-		alpha = initialOpacity * (1 - float64(t-c.End)/float64(c.Fade))
-
-		if alpha < 0 {
-			alpha = 0
-		}
-	}
-
-	return radius, alpha
-}
-
-// stamp draws one circle onto dst via its cached mask: the mask carries the
-// antialiased coverage, the uniform source carries the color and the fade
-// alpha, so one mask serves all colors and fade levels (spec §8).
-func (s *Scene) stamp(dst *image.RGBA, c Circle, r, alpha float64) {
-	qr := int(math.Round(r))
+func (ctx drawContext) DrawParticle(p animation.Particle) {
+	qr := int(math.Round(p.R))
 
 	if qr < 1 {
 		qr = 1
 	}
 
-	m := s.mask(qr)
+	m := mask(qr)
 	pad := qr + 1
 
-	// The stamp is pinned to whole pixels: the effective center lands at
-	// (round(X), round(Y)), an invisible ≤0.5px shift at PoC radii.
-	px, py := int(math.Round(c.X))-pad, int(math.Round(c.Y))-pad
-	rect := image.Rect(px, py, px+m.Bounds().Dx(), py+m.Bounds().Dy()).Intersect(dst.Bounds())
+	px, py := int(math.Round(p.X))-pad, int(math.Round(p.Y))-pad
+	rect := image.Rect(px, py, px+m.Bounds().Dx(), py+m.Bounds().Dy()).Intersect(ctx.img.Bounds())
 
 	if rect.Empty() {
 		return
@@ -217,23 +68,122 @@ func (s *Scene) stamp(dst *image.RGBA, c Circle, r, alpha float64) {
 
 	mp := image.Pt(rect.Min.X-px, rect.Min.Y-py)
 
-	// The fade rides on the source color's alpha. NRGBA, not RGBA: RGBA is
-	// already-premultiplied, so an alpha < 0xFF there would draw at full
-	// strength; NRGBA premultiplies on conversion and blends correctly.
-	col := color.NRGBA{c.C.R, c.C.G, c.C.B, uint8(math.Round(alpha * 255))}
-	draw.DrawMask(dst, rect, image.NewUniform(col), image.Point{}, m, mp, draw.Over)
+	col := color.NRGBA{p.C.R, p.C.G, p.C.B, p.C.A}
+	draw.DrawMask(ctx.img, rect, image.NewUniform(col), image.Point{}, m, mp, draw.Over)
+}
+
+func (ctx drawContext) DrawLine(l animation.Line) {
+	ctx.drawLine(l.X1, l.Y1, l.X2, l.Y2, l.C)
+}
+
+func (ctx drawContext) DrawGradient(g animation.Gradient) {
+	ctx.drawGradient(g.X1, g.Y1, g.X2, g.Y2, g.C1, g.C2)
+}
+
+func (ctx drawContext) Image() *image.RGBA {
+	return ctx.img
+}
+
+// drawLine draws an antialiased line between two points.
+func (ctx drawContext) drawLine(x0, y0, x1, y1 float64, c color.NRGBA) {
+	dx := math.Abs(x1 - x0)
+	dy := math.Abs(y1 - y0)
+	slope := dx > dy
+
+	if slope {
+		if x0 > x1 {
+			x0, x1 = x1, x0
+			y0, y1 = y1, y0
+		}
+
+		for x := x0; x <= x1; x++ {
+			t := (x - x0) / dx
+			y := y0 + t*(y1-y0)
+			ctx.setPixel(int(math.Round(x)), int(math.Round(y)), c)
+		}
+	} else {
+		if y0 > y1 {
+			x0, x1 = x1, x0
+			y0, y1 = y1, y0
+		}
+
+		for y := y0; y <= y1; y++ {
+			t := (y - y0) / dy
+			x := x0 + t*(x1-x0)
+			ctx.setPixel(int(math.Round(x)), int(math.Round(y)), c)
+		}
+	}
+}
+
+// drawGradient draws an antialiased gradient line segment.
+func (ctx drawContext) drawGradient(x0, y0, x1, y1 float64, c1, c2 color.NRGBA) {
+	dx := x1 - x0
+	dy := y1 - y0
+	length := math.Sqrt(dx*dx + dy*dy)
+
+	if length == 0 {
+		return
+	}
+
+	steps := int(math.Ceil(length))
+
+	for i := 0; i <= steps; i++ {
+		t := float64(i) / float64(steps)
+		x := x0 + t*dx
+		y := y0 + t*dy
+
+		r := uint8(float64(c1.R)*(1-t) + float64(c2.R)*t)
+		g := uint8(float64(c1.G)*(1-t) + float64(c2.G)*t)
+		b := uint8(float64(c1.B)*(1-t) + float64(c2.B)*t)
+		a := uint8(float64(c1.A)*(1-t) + float64(c2.A)*t)
+
+		ctx.setPixel(int(math.Round(x)), int(math.Round(y)), color.NRGBA{r, g, b, a})
+	}
+}
+
+// setPixel sets a single pixel in the image.
+func (ctx drawContext) setPixel(x, y int, c color.NRGBA) {
+	bounds := ctx.img.Bounds()
+
+	if x < bounds.Min.X || x >= bounds.Max.X || y < bounds.Min.Y || y >= bounds.Max.Y {
+		return
+	}
+
+	i := ctx.img.PixOffset(x, y)
+	p := ctx.img.Pix
+
+	bgR := int(p[i])
+	bgG := int(p[i+1])
+	bgB := int(p[i+2])
+	bgA := int(p[i+3])
+
+	fgA := int(c.A)
+
+	if fgA == 255 {
+		p[i], p[i+1], p[i+2], p[i+3] = c.R, c.G, c.B, c.A
+
+		return
+	}
+
+	if fgA == 0 {
+		return
+	}
+
+	p[i] = uint8((int(c.R)*fgA + bgR*(255-fgA)) / 255)
+	p[i+1] = uint8((int(c.G)*fgA + bgG*(255-fgA)) / 255)
+	p[i+2] = uint8((int(c.B)*fgA + bgB*(255-fgA)) / 255)
+	p[i+3] = uint8(255 - (255-fgA)*(255-bgA)/255)
 }
 
 // mask returns the antialiased alpha stamp for a circle of radius qr pixels,
 // generating and caching it on first use. Coverage is analytic: per-pixel
-// signed distance to the rim with a ~1.5px linear ramp (spec §8) — NOT
-// x/image/vector cubic rasterization, which produced fill artifacts (#5).
-func (s *Scene) mask(qr int) *image.Alpha {
-	if m, ok := s.masks[qr]; ok {
+// signed distance to the rim with a ~1.5px linear ramp (spec §8).
+func mask(qr int) *image.Alpha {
+	if m, ok := masks[qr]; ok {
 		return m
 	}
 
-	pad := qr + 1 // one pixel past the rim's outer edge
+	pad := qr + 1
 	size := 2*pad + 1
 	m := image.NewAlpha(image.Rect(0, 0, size, size))
 	r := float64(qr)
@@ -261,13 +211,13 @@ func (s *Scene) mask(qr int) *image.Alpha {
 	}
 
 	if len(m.Pix) <= maxMaskCacheBytes {
-		if s.maskBytes+len(m.Pix) > maxMaskCacheBytes {
-			clear(s.masks)
-			s.maskBytes = 0
+		if maskBytes+len(m.Pix) > maxMaskCacheBytes {
+			clear(masks)
+			maskBytes = 0
 		}
 
-		s.masks[qr] = m
-		s.maskBytes += len(m.Pix)
+		masks[qr] = m
+		maskBytes += len(m.Pix)
 	}
 
 	return m
@@ -280,14 +230,16 @@ type AudioInput struct {
 	Start time.Duration
 }
 
-// Encode writes frames rendered from scene to outPath as a 2560×1440
-// 60 fps h264 mp4, optionally with AAC audio (spec §8-9). If non-nil, progress receives the number
-// of frames submitted after each successful write. Returning an error stops
-// encoding. A successful return from Encode confirms encoder finalization.
+// Encode renders frames produced by anim to outPath as a 2560×1440 60 fps
+// h264 mp4, optionally with AAC audio (spec §8-9). If non-nil, progress
+// receives the number of frames submitted after each successful write.
+// Returning an error stops encoding. A successful return confirms encoder
+// finalization.
 func Encode(
 	outPath string,
 	frames int,
-	scene *Scene,
+	anim animation.Animation,
+	bg color.RGBA,
 	audio *AudioInput,
 	progress func(int) error,
 ) error {
@@ -307,7 +259,6 @@ func Encode(
 				-audio.Start.Seconds(),
 			)
 		} else if audio.Start > 0 {
-			// adelay uses milliseconds; all=1 applies the delay to every channel.
 			filter += fmt.Sprintf(
 				",adelay=delays=%.6f:all=1",
 				audio.Start.Seconds()*1000,
@@ -337,7 +288,17 @@ func Encode(
 	var werr error
 
 	for i := 0; i < frames && werr == nil; i++ {
-		_, werr = w.Write(scene.Frame(i).Pix)
+		img := image.NewRGBA(image.Rect(0, 0, Width, Height))
+		draw.Draw(img, img.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
+
+		wallClock := time.Duration(i) * time.Second / FPS
+		shapes := anim.Update(wallClock)
+
+		for _, s := range shapes {
+			s.Draw(drawContext{img: img})
+		}
+
+		_, werr = w.Write(img.Pix)
 		if werr == nil && progress != nil {
 			werr = progress(i + 1)
 		}

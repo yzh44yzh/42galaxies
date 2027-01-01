@@ -23,7 +23,7 @@ func TestRun_UsageErrors(t *testing.T) {
 			"-o",
 			"out.mp4",
 			"--animation",
-			"left-motion",
+			"foo",
 		},
 		"unknown background": {"song.mid", "-o", "out.mp4", "--background", "blue"},
 		"negative lead-in":   {"song.mid", "-o", "out.mp4", "--lead-in", "-1"},
@@ -197,38 +197,8 @@ func TestRun_EncoderFinalizationFailure(t *testing.T) {
 	}
 }
 
-func TestRun_InfoReportsExtendedMotionDuration(t *testing.T) {
-	t.Setenv("PATH", t.TempDir()) // info does not require an encoder
-
-	mid := filepath.Join(t.TempDir(), "short.mid")
-	data := miditest.SMF(0, 480, miditest.Track(
-		miditest.E(0, miditest.NoteOn(60, 100)),
-		miditest.E(480, miditest.NoteOff(60)),
-		miditest.E(0, miditest.EOT),
-	))
-	if err := os.WriteFile(mid, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, kind := range []string{"right-motion", "top-motion"} {
-		var out bytes.Buffer
-
-		if err := run(
-			[]string{mid, "--info", "--animation", kind},
-			&out,
-			io.Discard,
-		); err != nil {
-			t.Fatal(err)
-		}
-
-		if !strings.Contains(out.String(), "MIDI duration: 500ms\nVideo duration: 5.8s") {
-			t.Errorf("incorrect motion durations: %s", out.String())
-		}
-	}
-}
-
 func TestRun_PrerenderInfoCapsDuration(t *testing.T) {
-	for _, kind := range []string{"default", "right-motion", "top-motion"} {
+	for _, kind := range []string{"default"} {
 		var out bytes.Buffer
 
 		if err := run(
