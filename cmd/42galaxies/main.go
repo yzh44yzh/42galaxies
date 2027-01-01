@@ -50,6 +50,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	leadIn := fs.Float64("lead-in", 0.5, "seconds of video before the first note event")
 
 	fs.Usage = func() {
+		//nolint:errcheck // stderr writes in usage are non-critical.
 		fmt.Fprintln(
 			stderr,
 			"usage: 42galaxies input.mid -o out.mp4 [--audio file] [--audio-offset "+
@@ -57,6 +58,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 				"default|right-motion|top-motion] [--seed N] [--background "+
 				"black|white] [--lead-in 0.5]",
 		)
+		//nolint:errcheck
 		fmt.Fprintln(
 			stderr,
 			"       42galaxies input.mid --info [--prerender] [--lead-in 0.5]",
@@ -139,7 +141,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 
 		info, statErr := f.Stat()
-		f.Close()
+		f.Close() //nolint:errcheck // stat already succeeded or failed.
 
 		if statErr != nil {
 			return fmt.Errorf("reading audio: %w", statErr)
@@ -165,7 +167,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("opening input: %w", err)
 	}
 
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // file close errors are rare and non-critical.
 
 	tl, err := timeline.Read(f)
 	if err != nil {
@@ -227,6 +229,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 
 	if err := render.Encode(*out, frames, scene, audio, progress); err != nil {
+		//nolint:errcheck // end progress line before error on stderr.
 		fmt.Fprintln(stdout) // end the progress line before the error on stderr
 
 		return err

@@ -381,7 +381,7 @@ func TestRead_XMassSong2023Sample(t *testing.T) {
 		t.Fatalf("open fixture: %v", err)
 	}
 
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // test helper, caller handles t.Fatal.
 
 	tl, err := timeline.Read(f)
 	if err != nil {

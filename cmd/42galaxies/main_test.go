@@ -50,7 +50,7 @@ func TestRun_InputErrors(t *testing.T) {
 	})
 	t.Run("not a MIDI file", func(t *testing.T) {
 		bad := filepath.Join(dir, "bad.mid")
-		os.WriteFile(bad, []byte("definitely not midi"), 0o644)
+		os.WriteFile(bad, []byte("definitely not midi"), 0o644) //nolint:errcheck // test helper.
 
 		if err := run([]string{bad, "-o", out}, io.Discard, io.Discard); err == nil {
 			t.Error("run = nil, want error for garbage input")
@@ -63,7 +63,7 @@ func TestRun_InputErrors(t *testing.T) {
 			miditest.E(80, miditest.NoteOff(60)),
 			miditest.E(0, miditest.EOT),
 		))
-		os.WriteFile(smpte, data, 0o644)
+		os.WriteFile(smpte, data, 0o644) //nolint:errcheck // test helper.
 		err := run([]string{smpte, "-o", out}, io.Discard, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "SMPTE") {
 			t.Errorf("run error = %v, want a clear SMPTE rejection", err)

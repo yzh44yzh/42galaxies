@@ -347,7 +347,9 @@ func Encode(
 		werr = w.Flush()
 	}
 
-	stdin.Close()
+	if err := stdin.Close(); err != nil && werr == nil {
+		werr = fmt.Errorf("closing stdin: %w", err)
+	}
 
 	if err := cmd.Wait(); err != nil && werr == nil {
 		werr = fmt.Errorf("ffmpeg: %w", err)

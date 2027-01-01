@@ -15,7 +15,8 @@ check: check-style
 	go test ./... -count=1
 
 check-style:
-	bash scripts/check-style.sh
+	./bin/golangci-lint run ./...
+	./bin/golangci-lint formatters
 
 render: build
 	./42galaxies "$(SAMPLE)" -o "$(OUTPUT)" --animation "$(ANIMATION)" $(AUDIO_FLAGS)

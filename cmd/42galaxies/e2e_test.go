@@ -38,6 +38,7 @@ func requireFFmpeg(t *testing.T) {
 	}
 }
 
+// nolint:unparam // test helper: name varies per call site.
 func samplePath(t *testing.T, name string) string {
 	t.Helper()
 
@@ -66,7 +67,7 @@ func decodeFrame(t *testing.T, mp4 string, n int) image.Image {
 		t.Fatal(err)
 	}
 
-	defer f.Close()
+	defer f.Close() //nolint:errcheck // test helper, caller handles t.Fatal.
 
 	img, err := png.Decode(f)
 	if err != nil {
@@ -134,6 +135,7 @@ func channel(img image.Image, x, y int, ch byte) int {
 }
 
 // countColor counts pixels within tol per channel of want.
+// nolint:unparam // test helper: tol varies per call site.
 func countColor(img image.Image, want color.RGBA, tol int) int {
 	n := 0
 	b := img.Bounds()
@@ -301,7 +303,7 @@ func TestEndToEnd_SingleNoteLifecycle(t *testing.T) {
 	r105 := channel(decodeFrame(t, out, 105), cx, cy, 'r') // alpha 0.4
 	r120 := channel(decodeFrame(t, out, 120), cx, cy, 'r') // alpha 0.8 × 1/3
 
-	if !(r90 > r105+20 && r105 > r120+20) {
+	if r90 <= r105+20 || r105 <= r120+20 {
 		t.Errorf(
 			"fade not monotonic: R at frames 90/105/120 = %d/%d/%d, want strictly "+
 				"decreasing",
@@ -439,7 +441,7 @@ func TestEndToEnd_DeterministicBytes(t *testing.T) {
 		miditest.E(240, miditest.NoteOff(66)),
 		miditest.E(0, miditest.EOT),
 	))
-	var outs [][]byte
+	outs := make([][]byte, 2)
 
 	for i := range 2 {
 		var args []string
@@ -776,7 +778,7 @@ func TestEndToEnd_XMassSong2023Sample(t *testing.T) {
 	}
 
 	tl, err := timeline.Read(f)
-	f.Close()
+	f.Close() //nolint:errcheck // test helper, caller handles t.Fatal.
 
 	if err != nil {
 		t.Fatalf("timeline.Read: %v", err)

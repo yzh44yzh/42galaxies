@@ -83,7 +83,7 @@ func Place(
 		randomX, randomY := rng.Float64(), rng.Float64()
 		cs[i] = render.Circle{
 			Animation: kind,
-			Lifecycle: n.Lifecycle.Shifted(leadIn),
+			Lifecycle: n.Shifted(leadIn),
 			R:         r,
 			C:         PitchClassColor(n.Key % 12),
 			X:         r + randomX*(float64(render.Width)-2*r),
