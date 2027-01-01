@@ -250,7 +250,7 @@ func TestRun_InvalidAudio(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
 		if err := run(
 			[]string{
-				"samples/x-mass-song-2023.mid",
+				samplePath(t, "x-mass-song-2023.mid"),
 				"--info",
 				"--audio",
 				filepath.Join(t.TempDir(), "missing.wav"),

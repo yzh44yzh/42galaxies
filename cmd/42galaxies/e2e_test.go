@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,18 @@ func requireFFmpeg(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not on PATH")
 	}
+}
+
+func samplePath(t *testing.T, name string) string {
+	t.Helper()
+
+	_, file, _, ok := runtime.Caller(0)
+
+	if !ok {
+		t.Fatal("samplePath: no caller")
+	}
+
+	return filepath.Join(filepath.Dir(file), "..", "..", "samples", name)
 }
 
 // decodeFrame extracts frame n (0-based) from an mp4 via ffmpeg.
@@ -740,7 +753,7 @@ func TestEndToEnd_XMassSong2023Sample(t *testing.T) {
 	const wantFrames = 5400
 	out := filepath.Join(t.TempDir(), "x-mass-song-2023.mp4")
 	if err := run(
-		[]string{"samples/x-mass-song-2023.mid", "-o", out},
+		[]string{samplePath(t, "x-mass-song-2023.mid"), "-o", out},
 		io.Discard,
 		io.Discard,
 	); err != nil {
@@ -757,7 +770,7 @@ func TestEndToEnd_XMassSong2023Sample(t *testing.T) {
 
 	// The first circle appears at the frame nearest its MIDI timestamp plus
 	// lead-in; the frame before is still plain background.
-	f, err := os.Open("samples/x-mass-song-2023.mid")
+	f, err := os.Open(samplePath(t, "x-mass-song-2023.mid"))
 	if err != nil {
 		t.Fatal(err)
 	}

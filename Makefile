@@ -8,7 +8,7 @@ AUDIO_FLAGS = $(if $(strip $(AUDIO)),--audio "$(AUDIO)" --audio-offset "$(AUDIO_
 .PHONY: build check check-style render prerender
 
 build:
-	go build -o 42galaxies .
+	go build -o 42galaxies ./cmd/42galaxies
 
 check: check-style
 	go vet ./...

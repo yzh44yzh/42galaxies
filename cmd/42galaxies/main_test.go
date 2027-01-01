@@ -233,7 +233,7 @@ func TestRun_PrerenderInfoCapsDuration(t *testing.T) {
 
 		if err := run(
 			[]string{
-				"samples/x-mass-song-2023.mid",
+				samplePath(t, "x-mass-song-2023.mid"),
 				"--info",
 				"--prerender",
 				"--animation",
