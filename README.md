@@ -6,36 +6,35 @@ A Go CLI that renders a Standard MIDI File into a **MP4** of animated circles, p
 
 ```
 42galaxies input.mid -o out.mp4 [--audio file] [--audio-offset seconds] [--prerender] [--animation default|right-motion|top-motion] [--seed N] [--background black|white] [--lead-in 0.5]
+
 42galaxies input.mid --info [--prerender] [--lead-in 0.5]
 ```
 
 Output: h264 mp4 with optional AAC audio, 2560×1440 @ 60 fps. SMPTE-timebase MIDI files are rejected (PoC limitation).
 
-Before rendering, the CLI prints a readable MIDI summary to stdout: initial tempo,
-BPM range and change count, original MIDI duration, planned video duration,
-format, tracks, ticks per quarter note, note count, pitch range, and declared
-time signatures. Each channel containing notes gets a line with its note count,
+Before rendering, the CLI prints a readable MIDI summary to stdout: 
+- initial tempo,
+- BPM range and change count, 
+- original MIDI duration, 
+- planned video duration,
+- format, 
+- tracks, 
+- ticks per quarter note, 
+- note count, 
+- pitch range, 
+- and declared time signatures. 
+
+Each channel containing notes gets a line with its note count,
 pitch range, instrument metadata, and program changes. Channel numbers are 1–16;
 program numbers are 0–127. Program names are labeled GM because their meaning
 depends on the sound bank. Errors and usage remain on stderr.
 
-`--info` prints the same summary and exits without rendering. It needs neither
-`-o` nor `ffmpeg`; video duration is the planned duration for the selected lead-in.
-
-Rendering progress follows the summary on stdout as one updating line:
-`Rendering: 42%`. It starts at 0%, updates when the whole percentage changes,
-and holds at 99% while the encoder finishes. Only successful encoding prints
-100%, followed by a newline. `--info` does not print progress.
-
-For `default` and `right-motion`, channels containing notes occupy equal-height
-horizontal bands, ordered by MIDI channel number from top to bottom. Circles start inside their band at a size
-scaled to its height, then grow freely into neighboring space. Bands remain
-fixed during silence and have no labels or divider lines. A single channel
-uses the full screen.
+`--info` prints the same summary and exits without rendering. 
 
 Choose an animation with `--animation`:
 
 - `default`: circles appear at seeded random positions and grow in place.
+
 - `right-motion`: circles start at 95% of the frame width, with seeded random Y
   positions in their channel bands. They move left one frame width every eight
   beats while growing. They stay at 80% opacity until both the note has ended
@@ -54,9 +53,7 @@ Choose an animation with `--animation`:
 
 Use `--prerender` for a quick visual check: render at most the first 20 seconds
 of video, including the lead-in, with the same quality, layout, seed, and animation
-as the full render. It ends with a direct cut, without an added fade. Shorter
-videos retain their natural ending. `--info --prerender` reports the capped
-planned duration, and rendering progress covers only the preview.
+as the full render. 
 
 Attach an audio file with `--audio song.wav`. Audio time zero aligns with MIDI
 time zero, after the video lead-in. Adjust it with `--audio-offset` in seconds:
